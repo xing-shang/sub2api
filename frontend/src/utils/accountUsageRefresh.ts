@@ -73,6 +73,21 @@ export const buildGrokUsageRefreshKey = (account: Pick<Account, 'platform' | 'ex
 export const buildAccountUsageRefreshKey = (account: Pick<Account, 'id' | 'platform' | 'type' | 'updated_at' | 'last_used_at' | 'rate_limit_reset_at' | 'session_window_start' | 'session_window_end' | 'session_window_status' | 'credentials' | 'extra'>): string => {
   if (account.platform === 'openai') return buildOpenAIUsageRefreshKey(account)
 
+  if (account.platform === 'workbuddy') {
+    if (account.type !== 'oauth' && account.type !== 'apikey') return ''
+    const credentials = account.credentials ?? {}
+    return serializeSnapshotRefreshValue([
+      account.id,
+      account.platform,
+      account.type,
+      account.updated_at ?? null,
+      credentials.site ?? null,
+      credentials.base_url ?? null,
+      credentials.uid ?? null,
+      credentials.enterprise_id ?? null
+    ])
+  }
+
   const isClaude = account.platform === 'anthropic' && (account.type === 'oauth' || account.type === 'setup-token')
   if (!isClaude && account.platform !== 'gemini') return ''
 

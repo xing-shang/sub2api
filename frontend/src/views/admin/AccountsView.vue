@@ -814,6 +814,7 @@ const accountSupportsBatchUsage = (account: Account) => {
   if (account.platform === 'antigravity') return account.type === 'oauth'
   if (account.platform === 'openai') return account.type === 'oauth'
   if (account.platform === 'grok') return account.type === 'oauth'
+  if (account.platform === 'workbuddy') return account.type === 'oauth' || account.type === 'apikey'
   return false
 }
 
@@ -838,6 +839,10 @@ const setUsageBatchState = (accountID: number, usage: AccountUsageInfo | null, e
 
 const handleAccountUsageLoaded = (accountID: number, usage: AccountUsageInfo) => {
   if (usageBatchByAccountId.value[String(accountID)] === usage) return
+  const account = accounts.value.find(row => row.id === accountID)
+  if (account?.platform === 'workbuddy') {
+    usageBatchCache.set(accountID, { data: usage, ts: Date.now(), refreshKey: buildAccountUsageRefreshKey(account) })
+  }
   setUsageBatchState(accountID, usage, null)
 }
 
@@ -909,12 +914,17 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
   const force = options?.force === true
   const cacheKey = account.id
   const key = String(cacheKey)
+  const cached = usageBatchCache.get(cacheKey)
+  const refreshKey = buildAccountUsageRefreshKey(account)
+
+  if (account.platform === 'workbuddy' && cached && cached.refreshKey !== refreshKey) {
+    setUsageBatchState(cacheKey, null, null)
+  }
 
   if (force) {
     usageBatchCache.delete(cacheKey)
   } else {
-    const cached = usageBatchCache.get(cacheKey)
-    if (cached && cached.refreshKey === buildAccountUsageRefreshKey(account) && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
+    if (cached && cached.refreshKey === refreshKey && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
       setUsageBatchState(cacheKey, cached.data, null)
       setUsageBatchLoading(cacheKey, false)
       return

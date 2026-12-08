@@ -114,7 +114,7 @@ describe('UserPlatformQuotaModal', () => {
     }
     const rows = w.findAll('tbody tr')
     expect(rows.map(row => row.find('td').text())).toEqual([
-      'anthropic', 'openai', 'gemini', 'antigravity', 'grok',
+      'anthropic', 'openai', 'workbuddy', 'gemini', 'antigravity', 'grok',
       'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'ollama_cloud',
     ])
     for (const row of rows) {

@@ -145,6 +145,7 @@ type UsageCache struct {
 	antigravityFlight singleflight.Group // 防止同一 Antigravity 账号的并发请求击穿缓存
 	openAIProbeCache  sync.Map           // accountID -> time.Time
 	grokProbeCache    sync.Map           // accountID -> last billing probe attempt
+	workBuddyCache    sync.Map
 }
 
 // NewUsageCache 创建 UsageCache 实例
@@ -254,8 +255,9 @@ type UsageInfo struct {
 	GrokLocalUsage7d       *WindowStats     `json:"grok_local_usage_7d,omitempty"`
 	GrokLocalUsageMonthly  *WindowStats     `json:"grok_local_usage_monthly,omitempty"`
 	// ThirtyDay is the official monthly billing window (used/monthlyLimit %).
-	ThirtyDay   *UsageProgress      `json:"thirty_day,omitempty"`
-	GrokBilling *xai.BillingSummary `json:"grok_billing,omitempty"`
+	ThirtyDay      *UsageProgress      `json:"thirty_day,omitempty"`
+	GrokBilling    *xai.BillingSummary `json:"grok_billing,omitempty"`
+	WorkBuddyUsage *WorkBuddyUsage     `json:"workbuddy_usage,omitempty"`
 
 	// Antigravity 账号级信息
 	SubscriptionTier    string `json:"subscription_tier,omitempty"`     // 归一化订阅等级: FREE/PRO/ULTRA/UNKNOWN
@@ -358,6 +360,7 @@ type AccountUsageService struct {
 	agentIdentityTaskMu     sync.Mutex
 	agentIdentityWS         agentIdentityWSConnectionInvalidator
 	opsMonitoring           opsMonitoringStatusReader
+	workBuddyGateway        *OpenAIGatewayService
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -408,6 +411,9 @@ func (s *AccountUsageService) getUsageForAccount(ctx context.Context, account *A
 		return nil, fmt.Errorf("account is required")
 	}
 	accountID := account.ID
+	if account.Platform == PlatformWorkBuddy {
+		return s.getWorkBuddyUsage(ctx, account, forceProbe)
+	}
 
 	// Dedicated UI load-test accounts must remain fully interactive without ever
 	// contacting Anthropic with synthetic credentials. Reuse the same persisted

@@ -17,6 +17,7 @@ import { platformQuotaPlatforms } from '@/api/admin/users'
 const concretePlatforms = [
   'anthropic',
   'openai',
+  'workbuddy',
   'gemini',
   'antigravity',
   'grok',
@@ -60,11 +61,11 @@ describe('platform catalog with a newly registered platform', () => {
   it('keeps the built-in catalog equal to the legacy literals', () => {
     expect(listPlatformIds()).toEqual(concretePlatforms)
     expect(compositePrecedencePlatformIds()).toEqual([
-      'anthropic', 'gemini', 'openai', 'antigravity', 'grok',
+      'anthropic', 'gemini', 'openai', 'workbuddy', 'antigravity', 'grok',
       'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'typesafe', 'command_code', 'cline', 'ollama_cloud'
     ])
     expect(CONCRETE_PLATFORM_OPTIONS.map((option) => option.label)).toEqual([
-      'Anthropic', 'OpenAI', 'Gemini', 'Antigravity', 'Grok',
+      'Anthropic', 'OpenAI', 'WorkBuddy', 'Gemini', 'Antigravity', 'Grok',
       'Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax', 'OpenCode', 'TypeSafe / Jev', 'Command Code', 'Cline', 'Ollama Cloud'
     ])
     expect(platformLabel('zhipu')).toBe('Zhipu GLM')

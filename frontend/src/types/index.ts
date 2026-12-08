@@ -1521,6 +1521,24 @@ export interface GrokBillingSummary {
   failed_windows?: string[]
 }
 
+export interface WorkBuddyCreditWindow {
+  kind: 'plan' | 'extra' | 'total' | 'prepaid'
+  used?: number
+  limit?: number
+  remaining?: number
+  utilization?: number
+  resets_at?: string
+  expires_at?: string
+  expiring_credits?: number
+  outlasts?: number
+}
+
+export interface WorkBuddyUsageInfo {
+  plan: string
+  windows: WorkBuddyCreditWindow[]
+  partial?: boolean
+}
+
 export interface AccountUsageInfo {
   source?: 'passive' | 'active'
   updated_at: string | null
@@ -1552,6 +1570,7 @@ export interface AccountUsageInfo {
   grok_local_usage_7d?: WindowStats | null
   grok_local_usage_monthly?: WindowStats | null
   grok_billing?: GrokBillingSummary | null
+  workbuddy_usage?: WorkBuddyUsageInfo
   subscription_tier?: string
   subscription_tier_raw?: string
   ai_credits?: Array<{

@@ -4,6 +4,10 @@ import { defineComponent } from 'vue'
 
 import AccountsView from '../AccountsView.vue'
 import AccountActionMenu from '@/components/admin/account/AccountActionMenu.vue'
+import AccountUsageCell from '@/components/account/AccountUsageCell.vue'
+import WorkBuddyUsageCell from '@/components/account/WorkBuddyUsageCell.vue'
+import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
+import type { AccountUsageInfo } from '@/types'
 
 const {
   listAccounts,
@@ -11,6 +15,7 @@ const {
   getById,
   getBatchTodayStats,
   getBatchUsage,
+  getUsage,
   getUpstreamBillingProbeSettings,
   getAllProxies,
   getAllGroups,
@@ -25,6 +30,7 @@ const {
   getById: vi.fn(),
   getBatchTodayStats: vi.fn(),
   getBatchUsage: vi.fn(),
+  getUsage: vi.fn(),
   getUpstreamBillingProbeSettings: vi.fn(),
   getAllProxies: vi.fn(),
   getAllGroups: vi.fn(),
@@ -43,6 +49,7 @@ vi.mock('@/api/admin', () => ({
       listWithEtag,
       getBatchTodayStats,
       getBatchUsage,
+      getUsage,
       getUpstreamBillingProbeSettings,
       delete: vi.fn(),
       batchClearError: vi.fn(),
@@ -167,6 +174,31 @@ const fullAccount = {
   extra: { detail_only: true }
 }
 
+function workBuddyUsage(overrides: Partial<AccountUsageInfo> = {}): AccountUsageInfo {
+  return {
+    updated_at: '2026-12-01T00:00:00Z',
+    five_hour: null,
+    seven_day: null,
+    seven_day_sonnet: null,
+    workbuddy_usage: {
+      plan: 'Test plan',
+      windows: [
+        { kind: 'total', used: 2.12500085, limit: 120, remaining: 117.87499915, utilization: 1.77083404 },
+        { kind: 'plan', used: 0, limit: 50, remaining: 50, utilization: 0, resets_at: '2027-01-01T00:00:00+08:00' },
+        { kind: 'extra', used: 2.12500085, limit: 70, remaining: 67.87499915, expiring_credits: 4.87499915, expires_at: '2026-12-20T09:00:00+08:00' },
+        { kind: 'prepaid', remaining: 0 }
+      ]
+    },
+    ...overrides
+  }
+}
+
+async function settleUsageBatch() {
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(1)
+  await flushPromises()
+}
+
 describe('admin AccountsView lite account list', () => {
   beforeEach(() => {
     localStorage.clear()
@@ -175,6 +207,7 @@ describe('admin AccountsView lite account list', () => {
     getById.mockReset().mockResolvedValue(fullAccount)
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
     getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
+    getUsage.mockReset()
     getUpstreamBillingProbeSettings.mockReset().mockResolvedValue({ enabled: true })
     getAllProxies.mockReset().mockResolvedValue([])
     getAllGroups.mockReset().mockResolvedValue([{ id: 7, name: 'codex', platform: 'openai' }])
@@ -355,6 +388,119 @@ describe('admin AccountsView lite account list', () => {
       expect.objectContaining({ lite: '1' }),
       expect.objectContaining({ signal: expect.any(AbortSignal) })
     )
+    wrapper.unmount()
+  })
+
+  it('renders WorkBuddy OAuth credits and API Key unknown quota through the real batch entry', async () => {
+    vi.useFakeTimers()
+    const oauth = { ...listRow, id: 98421, platform: 'workbuddy', credentials: { site: 'cn', uid: 'first-user' } }
+    const apiKey = { ...oauth, id: 98422, type: 'apikey' }
+    const usage = workBuddyUsage()
+    const unknownUsage = workBuddyUsage({ workbuddy_usage: undefined, error_code: 'quota_unknown', error: 'API Key accounts cannot query official credits' })
+    listAccounts.mockResolvedValue({ items: [oauth, apiKey], total: 2, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValue({ usage: { '98421': usage, '98422': unknownUsage }, errors: {} })
+    const wrapper = mountView(true, true)
+    await settleUsageBatch()
+
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    expect(getBatchUsage).toHaveBeenCalledWith([98421, 98422], false)
+    expect(getUsage).not.toHaveBeenCalled()
+    const cells = wrapper.findAllComponents(WorkBuddyUsageCell)
+    expect(cells).toHaveLength(2)
+    expect(cells[0].get('[data-testid="workbuddy-plan"]').text()).toBe('Test plan')
+    expect(cells[0].get('[data-testid="workbuddy-window-total"]').exists()).toBe(true)
+    expect(cells[0].props('usage')).toEqual(usage)
+    expect(cells[0].get('[data-testid="workbuddy-reset"] time').attributes('datetime')).toBe('2027-01-01T00:00:00+08:00')
+    expect(cells[0].get('[data-testid="workbuddy-expiry"] time').attributes('datetime')).toBe('2026-12-20T09:00:00+08:00')
+    const prepaid = cells[0].get('[data-testid="workbuddy-window-prepaid"]')
+    expect(prepaid.text()).toContain('0')
+    expect(prepaid.text()).not.toContain('/')
+    expect(prepaid.findComponent(UsageProgressBar).exists()).toBe(false)
+    expect(cells[1].get('[role="alert"]').text()).toContain('admin.accounts.workbuddyUsage.quotaUnknown')
+    expect(cells[1].get('[role="alert"]').text()).toContain(unknownUsage.error)
+    expect(cells[1].find('[data-testid="workbuddy-window-total"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('forces WorkBuddy active refresh and keeps the refreshed snapshot in the batch cache', async () => {
+    vi.useFakeTimers()
+    const account = { ...listRow, id: 98423, platform: 'workbuddy', credentials: { site: 'cn', uid: 'active-user' } }
+    const refreshed = workBuddyUsage({ updated_at: '2026-12-01T01:00:00Z', workbuddy_usage: { plan: 'Refreshed plan', windows: [{ kind: 'total', used: 12, limit: 120, remaining: 108 }] } })
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValue({ usage: { '98423': workBuddyUsage() }, errors: {} })
+    getUsage.mockResolvedValue(refreshed)
+    const wrapper = mountView(true, true)
+    await settleUsageBatch()
+    await wrapper.get('[data-testid="workbuddy-usage-refresh"]').trigger('click')
+    await flushPromises()
+
+    expect(getUsage).toHaveBeenCalledWith(98423, 'active', true)
+    expect(wrapper.getComponent(WorkBuddyUsageCell).props('usage')).toEqual(refreshed)
+    const cell = wrapper.getComponent(AccountUsageCell)
+    cell.props('requestBatchedUsage')?.(cell.props('account'))
+    await settleUsageBatch()
+    expect(getBatchUsage).toHaveBeenCalledTimes(1)
+    expect(wrapper.getComponent(WorkBuddyUsageCell).props('usage')).toEqual(refreshed)
+    wrapper.unmount()
+  })
+
+  it('forces WorkBuddy batch loading on manual list refresh and retains partial data', async () => {
+    vi.useFakeTimers()
+    const account = { ...listRow, id: 98424, platform: 'workbuddy', credentials: { site: 'cn', uid: 'partial-user' } }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValueOnce({ usage: { '98424': workBuddyUsage() }, errors: {} })
+    const wrapper = mountView(true, true)
+    await settleUsageBatch()
+    const partial = workBuddyUsage({ workbuddy_usage: { plan: 'Partial plan', partial: true, windows: [{ kind: 'plan', used: 0, limit: 50, remaining: 50 }, { kind: 'prepaid', remaining: 0 }] } })
+    getBatchUsage.mockResolvedValue({ usage: { '98424': partial }, errors: {} })
+    await wrapper.get('[data-test="manual-refresh"]').trigger('click')
+    await settleUsageBatch()
+
+    expect(getBatchUsage).toHaveBeenCalledTimes(2)
+    expect(getBatchUsage).toHaveBeenLastCalledWith([98424], true)
+    expect(getUsage).not.toHaveBeenCalled()
+    const cell = wrapper.getComponent(WorkBuddyUsageCell)
+    expect(cell.props('usage')).toEqual(partial)
+    expect(cell.get('[data-testid="workbuddy-partial"]').text()).toBe('admin.accounts.workbuddyUsage.partial')
+    expect(cell.get('[data-testid="workbuddy-window-plan"]').exists()).toBe(true)
+    expect(cell.get('[data-testid="workbuddy-window-prepaid"]').text()).toContain('0')
+    wrapper.unmount()
+  })
+
+  it('shows WorkBuddy batch errors even when no usage snapshot was returned', async () => {
+    vi.useFakeTimers()
+    const account = { ...listRow, id: 98425, platform: 'workbuddy', credentials: { site: 'cn' } }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValue({ usage: {}, errors: { '98425': 'Official credit service unavailable' } })
+    const wrapper = mountView(true, true)
+    await settleUsageBatch()
+
+    expect(wrapper.getComponent(WorkBuddyUsageCell).get('[role="alert"]').text()).toBe('Official credit service unavailable')
+    expect(wrapper.get('[data-testid="workbuddy-usage-refresh"]').attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('invalidates WorkBuddy batch credit data when the upstream identity changes', async () => {
+    vi.useFakeTimers()
+    const account = { ...listRow, id: 98426, platform: 'workbuddy', credentials: { site: 'cn', uid: 'original-user', enterprise_id: 'team-1' } }
+    listAccounts.mockResolvedValue({ items: [account], total: 1, page: 1, page_size: 20, pages: 1 })
+    getBatchUsage.mockResolvedValueOnce({ usage: { '98426': workBuddyUsage() }, errors: {} })
+    const wrapper = mountView(true, true)
+    await settleUsageBatch()
+    let finishBatch!: (result: unknown) => void
+    getBatchUsage.mockImplementationOnce(() => new Promise(resolve => { finishBatch = resolve }))
+    wrapper.getComponent(AccountUsageCell).vm.$emit('account-updated', {
+      ...account,
+      credentials: { ...account.credentials, uid: 'replacement-user' }
+    })
+    await settleUsageBatch()
+
+    expect(getBatchUsage).toHaveBeenLastCalledWith([98426], true)
+    expect(wrapper.find('[data-testid="workbuddy-window-total"]').exists()).toBe(false)
+    const replacement = workBuddyUsage({ workbuddy_usage: { plan: 'Replacement plan', windows: [{ kind: 'prepaid', remaining: 0 }] } })
+    finishBatch({ usage: { '98426': replacement }, errors: {} })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="workbuddy-plan"]').text()).toBe('Replacement plan')
     wrapper.unmount()
   })
 

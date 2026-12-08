@@ -1765,6 +1765,22 @@ export default {
         usageTrend: '30-Day Cost & Request Trend',
         noData: 'No usage data available for this account'
       },
+      workbuddyUsage: {
+        total: 'Total credits',
+        plan: 'Plan credits',
+        extra: 'Extra credits',
+        prepaid: 'Prepaid balance',
+        usedAndLimit: 'Used {used}/{limit}',
+        remaining: 'Remaining {credits}',
+        utilization: 'Used',
+        resetsAt: 'Official reset: ',
+        expiringCredits: 'Next expiry, {credits} credits: ',
+        outlasts: '{credits} credits remain after the plan resets',
+        updatedAt: 'Updated: ',
+        partial: 'Some data could not be refreshed',
+        quotaUnknown: 'Quota unknown',
+        unknown: 'Unknown'
+      },
       usageWindow: {
         statsTitle: '5-Hour Window Usage Statistics',
         statsTitleDaily: 'Daily Usage Statistics',

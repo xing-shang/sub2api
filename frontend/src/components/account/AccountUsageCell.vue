@@ -514,6 +514,15 @@
       </div>
     </template>
 
+    <WorkBuddyUsageCell
+      v-else-if="account.platform === 'workbuddy' && (account.type === 'oauth' || account.type === 'apikey')"
+      :usage="usageInfo"
+      :error="error"
+      :loading="loading"
+      :refreshing="activeQueryLoading"
+      @refresh="loadActiveUsage"
+    />
+
     <!-- Multi-protocol API-key providers (CN vendors, OpenCode, Command Code):
          coding-plan / subscription quota windows or balance -->
     <template v-else-if="isMultiProtocolApiKeyPlatform(account.platform)">
@@ -797,6 +806,7 @@ import GrokQuotaProbeCell from './GrokQuotaProbeCell.vue'
 import CNProviderQuotaCell from './CNProviderQuotaCell.vue'
 import CNProviderBalanceCell from './CNProviderBalanceCell.vue'
 import OllamaCloudUsageCell from './OllamaCloudUsageCell.vue'
+import WorkBuddyUsageCell from './WorkBuddyUsageCell.vue'
 import {
   cnQuotaCellVisible as cnQuotaCellVisibleFn,
   cnBalanceCellVisible as cnBalanceCellVisibleFn,
@@ -873,6 +883,9 @@ const isGeminiVertex = computed(() => {
 
 // Show usage windows for OAuth and Setup Token accounts
 const showUsageWindows = computed(() => {
+  if (props.account.platform === 'workbuddy') {
+    return props.account.type === 'oauth' || props.account.type === 'apikey'
+  }
   // Gemini: we can always compute local usage windows from DB logs (simulated quotas).
   // 第三方上游 API Key 没有模拟配额，按普通 Key 账号展示今日统计与额度进度条。
   if (props.account.platform === 'gemini') return !isGeminiThirdPartyApiKey.value
@@ -903,6 +916,9 @@ const shouldFetchUsage = computed(() => {
   }
   if (props.account.platform === 'openai') {
     return props.account.type === 'oauth'
+  }
+  if (props.account.platform === 'workbuddy') {
+    return props.account.type === 'oauth' || props.account.type === 'apikey'
   }
   // ollama_cloud 与 CN 平台同构：/usage API 对 apikey 账号一律拒绝（后端只
   // 支持 oauth/setup-token 查询）；Ollama Cloud 用量数据随账号 payload 下发、
@@ -1605,24 +1621,27 @@ const loadUsage = async (options?: { source?: 'passive' | 'active'; bypassCache?
 
   loading.value = true
   error.value = null
+  const accountID = props.account.id
   const refreshKey = usageRefreshKey.value
+  const isWorkBuddyRequest = props.account.platform === 'workbuddy'
+  const isCurrentRequest = () => !unmounted.value && (!isWorkBuddyRequest || usageRefreshKey.value === refreshKey)
 
   try {
-		const fetchFn = () => options?.source
-			? adminAPI.accounts.getUsage(props.account.id, options.source, options.bypassCache === true)
-			: adminAPI.accounts.getUsage(props.account.id)
+    const fetchFn = () => options?.source || (isWorkBuddyRequest && options?.bypassCache)
+      ? adminAPI.accounts.getUsage(accountID, options.source, options.bypassCache === true)
+      : adminAPI.accounts.getUsage(accountID)
     const result = await enqueueUsageRequest(props.account, fetchFn)
-    if (!unmounted.value) {
+    if (isCurrentRequest()) {
       usageInfo.value = result
-      _usageCache.set(props.account.id, { data: result, ts: Date.now(), refreshKey })
+      _usageCache.set(accountID, { data: result, ts: Date.now(), refreshKey })
     }
   } catch (e: any) {
-    if (!unmounted.value) {
+    if (isCurrentRequest()) {
       error.value = t('common.error')
       console.error('Failed to load usage:', e)
     }
   } finally {
-    if (!unmounted.value) loading.value = false
+    if (isCurrentRequest()) loading.value = false
   }
 }
 
@@ -1683,12 +1702,12 @@ const loadActiveUsage = async () => {
   error.value = null
   try {
     const result = await adminAPI.accounts.getUsage(accountID, 'active', true)
-    if (!unmounted.value && props.account.id === accountID) {
+    if (!unmounted.value && props.account.id === accountID && (props.account.platform !== 'workbuddy' || usageRefreshKey.value === refreshKey)) {
       usageInfo.value = result
       _usageCache.set(accountID, { data: result, ts: Date.now(), refreshKey })
     }
   } catch (e: any) {
-    if (!unmounted.value && props.account.id === accountID) {
+    if (!unmounted.value && props.account.id === accountID && (props.account.platform !== 'workbuddy' || usageRefreshKey.value === refreshKey)) {
       error.value = t('common.error')
       console.error('Failed to load active usage:', e)
     }
@@ -1863,8 +1882,13 @@ watch(usageRefreshKey, (nextKey, prevKey) => {
   if (!prevKey || nextKey === prevKey) return
   if (!shouldFetchUsage.value) return
 
+  if (props.account.platform === 'workbuddy') {
+    usageInfo.value = null
+    error.value = null
+  }
+
   if (isBatchManaged.value) {
-    requestParentBatchUsage(props.account.platform === 'openai' ? { force: true } : undefined)
+    requestParentBatchUsage(props.account.platform === 'openai' || props.account.platform === 'workbuddy' ? { force: true } : undefined)
     return
   }
 

@@ -65,7 +65,8 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 	var toolNames map[string]string
 	clientStream := true
 	clientModel := ""
-	if request.Method == http.MethodPost {
+	chat := request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/chat/completions")
+	if chat {
 		if request.Body == nil {
 			return nil, errors.New("WorkBuddy聊天请求正文不能为空")
 		}
@@ -97,7 +98,7 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 		outgoing.Header.Set("Content-Encoding", "gzip")
 		outgoing.Header.Del("Content-Length")
 	}
-	workBuddySign(outgoing.Header, account, request.Method == http.MethodPost)
+	workBuddySign(outgoing.Header, account, chat)
 	response, err := c.do(outgoing)
 	if err != nil {
 		return nil, err
@@ -117,7 +118,7 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 				return nil, err
 			}
 		}
-		workBuddySign(retry.Header, fresh, request.Method == http.MethodPost)
+		workBuddySign(retry.Header, fresh, chat)
 		response, err = c.do(retry)
 		if err != nil {
 			return nil, err
@@ -128,7 +129,7 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 		response.ContentLength = -1
 		response.Header.Del("Content-Length")
 	}
-	if request.Method == http.MethodPost && !clientStream && response.StatusCode >= 200 && response.StatusCode < 300 {
+	if chat && !clientStream && response.StatusCode >= 200 && response.StatusCode < 300 {
 		body, err := bufferWorkBuddyChatCompletion(response.Body, clientModel)
 		response.Body.Close()
 		if err != nil {

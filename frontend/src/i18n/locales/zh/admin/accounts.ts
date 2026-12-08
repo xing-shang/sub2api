@@ -539,6 +539,22 @@ export default {
           unavailableDesc: '服务不可用 - 暂停 30 分钟'
         }
       },
+      workbuddyUsage: {
+        total: '总积分',
+        plan: '基础积分',
+        extra: '附加积分',
+        prepaid: '预付费余额',
+        usedAndLimit: '已用{used}/{limit}',
+        remaining: '剩余{credits}',
+        utilization: '使用率',
+        resetsAt: '官方重置时间：',
+        expiringCredits: '最近到期{credits}积分：',
+        outlasts: '套餐重置后保留{credits}积分',
+        updatedAt: '更新于：',
+        partial: '部分数据未能更新',
+        quotaUnknown: '额度未知',
+        unknown: '未知'
+      },
       usageWindow: {
         statsTitle: '5小时窗口用量统计',
         statsTitleDaily: '每日用量统计',

@@ -254,6 +254,7 @@ func ProvideAccountUsageService(
 		tlsFPProfileService,
 	)
 	service.agentIdentityWS = openAIGatewayService
+	service.workBuddyGateway = openAIGatewayService
 	if opsService != nil {
 		service.opsMonitoring = opsService
 	}

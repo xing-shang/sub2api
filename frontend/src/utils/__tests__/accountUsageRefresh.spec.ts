@@ -29,6 +29,35 @@ describe('buildAccountUsageRefreshKey', () => {
     expect(buildAccountUsageRefreshKey({ ...apiKey, credentials: { ...apiKey.credentials, base_url: 'https://generativelanguage.googleapis.com' } })).not.toBe(buildAccountUsageRefreshKey(apiKey))
   })
 
+  it.each(['oauth', 'apikey'])('tracks WorkBuddy %s identity and account updates without including secrets', (type) => {
+    const base = {
+      id: 9,
+      platform: 'workbuddy',
+      type,
+      updated_at: '2026-12-01T00:00:00Z',
+      credentials: {
+        site: 'cn',
+        base_url: 'https://copilot.tencent.com',
+        uid: 'user-9',
+        enterprise_id: 'team-1',
+        access_token: 'private-access-token',
+        refresh_token: 'private-refresh-token',
+        api_key: 'private-api-key'
+      }
+    } as any
+    const key = buildAccountUsageRefreshKey(base)
+    for (const change of [{ id: 10 }, { type: type === 'oauth' ? 'apikey' : 'oauth' }, { updated_at: '2026-12-02T00:00:00Z' }]) {
+      expect(buildAccountUsageRefreshKey({ ...base, ...change })).not.toBe(key)
+    }
+    for (const field of ['site', 'base_url', 'uid', 'enterprise_id']) {
+      expect(buildAccountUsageRefreshKey({ ...base, credentials: { ...base.credentials, [field]: 'changed' } })).not.toBe(key)
+    }
+    const credentials = { ...base.credentials, access_token: 'replacement-access', refresh_token: 'replacement-refresh', api_key: 'replacement-key' }
+    expect(buildAccountUsageRefreshKey({ ...base, credentials, extra: { unrelated: true } })).toBe(key)
+    expect(key).not.toContain('private-')
+    expect(buildAccountUsageRefreshKey({ ...base, type: 'setup-token' })).toBe('')
+  })
+
   it('retains OpenAI keys and excludes unsupported platforms/types', () => {
     const base = { id: 1, platform: 'openai', type: 'oauth', extra: {} } as any
     expect(buildAccountUsageRefreshKey(base)).toBe(buildOpenAIUsageRefreshKey(base))
