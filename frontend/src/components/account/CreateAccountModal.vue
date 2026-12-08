@@ -279,6 +279,19 @@
           </button>
           <button
             type="button"
+            data-testid="platform-button-workbuddy"
+            @click="form.platform = 'workbuddy'"
+            :class="[
+              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
+              form.platform === 'workbuddy'
+                ? 'bg-white text-cyan-600 shadow-sm dark:bg-dark-600 dark:text-cyan-400'
+                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
+            ]"
+          >
+            WorkBuddy
+          </button>
+          <button
+            type="button"
             @click="selectOllamaCloudPlatform()"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
@@ -292,6 +305,8 @@
           </button>
         </div>
       </div>
+
+      <WorkBuddyAccountPanel v-if="form.platform === 'workbuddy'" @created="handleWorkBuddyCreated" />
 
       <!-- Account Type Selection (Anthropic) -->
       <div v-if="form.platform === 'anthropic'">
@@ -4307,6 +4322,7 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import WorkBuddyAccountPanel from './WorkBuddyAccountPanel.vue'
 
 import {
   claudeModels,
@@ -5311,6 +5327,7 @@ const form = reactive({
 
 // Helper to check if current type needs OAuth flow
 const isOAuthFlow = computed(() => {
+  if (form.platform === 'workbuddy') return false
   // Antigravity upstream 类型不需要 OAuth 流程
   if (form.platform === 'antigravity' && antigravityAccountType.value === 'upstream') {
     return false
@@ -5892,6 +5909,11 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 }
 
 // Methods
+const handleWorkBuddyCreated = () => {
+  emit('created')
+  handleClose()
+}
+
 const resetForm = () => {
   step.value = 1
   form.name = ''
@@ -6242,6 +6264,7 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  if (form.platform === 'workbuddy') return
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
     if (!isGrokSSOInputMethod.value && !form.name.trim()) {

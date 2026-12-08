@@ -676,6 +676,8 @@ func upstreamModelRegistryBaseURL(account *Account) string {
 		return ""
 	}
 	switch {
+	case account.Platform == PlatformWorkBuddy:
+		return workBuddyBaseURL(account)
 	case account.IsOpenAI() || account.IsMultiProtocolAPIKey():
 		return account.GetOpenAIFormatBaseURL()
 	case account.IsGrok():
@@ -838,6 +840,9 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	}
 
 	extractModels := extractUpstreamModelIDs
+	if account.Platform == PlatformWorkBuddy {
+		extractModels = parseWorkBuddyModelIDs
+	}
 	if account.IsGrok() {
 		extractModels = extractGrokUpstreamModelIDs
 	}
@@ -1005,6 +1010,8 @@ func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, acc
 		return s.buildAntigravityAPIKeyModelsRequest(ctx, account)
 	case account.IsGrok():
 		return s.buildGrokUpstreamModelsRequest(ctx, account)
+	case account.Platform == PlatformWorkBuddy:
+		return http.NewRequestWithContext(ctx, http.MethodGet, workBuddyBaseURL(account)+"/v3/config", nil)
 	case account.IsOpenAI() || account.IsMultiProtocolAPIKey():
 		// 多协议 API Key 供应商（国产厂商与聚合平台）复用 OpenAI /v1/models 探测。
 		return s.buildOpenAIUpstreamModelsRequest(ctx, account)
@@ -1411,6 +1418,9 @@ func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Con
 }
 
 func (s *AccountTestService) doUpstreamModelsRequest(req *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+	if account != nil && account.Platform == PlatformWorkBuddy {
+		return s.openaiGatewayService.doWorkBuddyUpstream(req, proxyURL, account)
+	}
 	if s.tlsFPProfileService == nil {
 		return s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, nil)
 	}
@@ -1846,3 +1856,4 @@ func dedupeAndSortModelIDs(models []string) []string {
 	sort.Strings(result)
 	return result
 }
+

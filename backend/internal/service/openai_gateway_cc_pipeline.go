@@ -281,7 +281,12 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()
 	}
-	resp, err := s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	var resp *http.Response
+	if account.Platform == PlatformWorkBuddy {
+		resp, err = s.doWorkBuddyUpstream(upstreamReq, proxyURL, account)
+	} else {
+		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
+	}
 	if err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -436,3 +441,4 @@ func writeOpenAIResponsesFallbackError(c *gin.Context, statusCode int, errType, 
 		},
 	})
 }
+

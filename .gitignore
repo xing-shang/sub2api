@@ -157,6 +157,12 @@ docs/screenshots/*
 .serena/
 .codex/
 frontend/coverage/
+frontend/.pnpm-store/
+._*
+*.codex-transfer.lock
+*.codex-upload-*
+*.before-*
+backend/workbuddy-server
 aicodex
 output/
 .codegraph/

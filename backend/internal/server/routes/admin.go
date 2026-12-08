@@ -771,6 +771,12 @@ func registerTLSFingerprintProfileRoutes(admin *gin.RouterGroup, h *handler.Hand
 }
 
 func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
+	workbuddy := admin.Group("/workbuddy")
+	{
+		workbuddy.POST("/signin", gin.HandlerFunc(stepUpAuth), h.Admin.WorkBuddy.Start)
+		workbuddy.GET("/signin/:id", h.Admin.WorkBuddy.Status)
+	}
+
 	plugins := admin.Group("/plugins")
 	{
 		plugins.GET("", h.Admin.Plugin.List)
@@ -909,3 +915,4 @@ func channelMonitorModeV2Guard(settingService *service.SettingService) gin.Handl
 		c.Next()
 	}
 }
+

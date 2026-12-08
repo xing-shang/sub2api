@@ -1,0 +1,10 @@
+FROM golang:1.27.4-alpine
+RUN apk add --no-cache git
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN go test -vet=off ./internal/service -run '^TestWorkBuddy' -count=1 && \
+    go test -vet=off ./internal/handler/admin -run '^$' && \
+    go test -vet=off ./internal/server/routes -run '^$' && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags=embed -trimpath -ldflags='-s -w -X main.Version=0.2.28-workbuddy.1' -o /out/server ./cmd/server
