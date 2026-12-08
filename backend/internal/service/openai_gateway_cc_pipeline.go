@@ -287,6 +287,9 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// UA 会命中其前置 Cloudflare bot 拦截（CF 1010/403），并被计入账号 403 strike。
 	applyOpenCodeUpstreamUserAgent(account, targetURL, upstreamReq.Header)
 	applyOpenAIChatSessionIDHeader(c, account, upstreamReq.Header, body)
+	if account.Platform == PlatformWorkBuddy {
+		applyWorkBuddyConversationID(c, account, upstreamReq.Header, body)
+	}
 
 	// 账号级请求头覆写：放在所有内置默认头（含 Grok CLI 身份头）之后应用，
 	// 使配置值获得除共享传输层强制头之外的最高优先级。
@@ -378,6 +381,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 			)
 			continue
 		}
+		applyWorkBuddyChatCacheUsage(account, chunk.Usage, st.Usage.CacheReadInputTokens)
 		if st.FirstTokenMs == nil && !isOpenAIChatUsageOnlyStreamChunk(payload) && chatChunkStartsResponsesOutput(&chunk) {
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
@@ -442,6 +446,7 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	usage := OpenAIUsage{}
 	if parsed, ok := extractOpenAIUsageFromJSONBytes(respBody); ok {
 		usage = parsed
+		applyWorkBuddyChatCacheUsage(account, ccResp.Usage, usage.CacheReadInputTokens)
 	}
 	return &ccResp, usage, nil
 }
