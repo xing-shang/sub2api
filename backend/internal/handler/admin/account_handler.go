@@ -2824,6 +2824,29 @@ func (h *AccountHandler) GetAvailableModels(c *gin.Context) {
 }
 
 func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service.Account) {
+	if account.Platform == service.PlatformWorkBuddy {
+		// WorkBuddy OAuth accounts use their synchronized catalog, never the Claude fallback.
+		mapping := account.GetModelMapping()
+		ids := make([]string, 0, len(mapping))
+		for id := range mapping {
+			if strings.TrimSpace(id) != "" && !strings.Contains(id, "*") {
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		models := make([]openai.Model, 0, len(ids))
+		for _, id := range ids {
+			displayName := id
+			if account.GetMappedModel(id) == id {
+				if metadata, ok := account.GetUpstreamModelMetadata(id); ok && strings.TrimSpace(metadata.DisplayName) != "" {
+					displayName = metadata.DisplayName
+				}
+			}
+			models = append(models, openai.Model{ID: id, Object: "model", Type: "model", OwnedBy: service.PlatformWorkBuddy, DisplayName: displayName})
+		}
+		response.Success(c, models)
+		return
+	}
 	// Handle OpenAI accounts
 	if account.IsOpenAI() {
 		// Prefer the shared, account-keyed upstream catalog. If discovery fails,

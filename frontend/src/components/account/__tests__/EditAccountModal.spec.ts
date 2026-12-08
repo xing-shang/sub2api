@@ -77,6 +77,8 @@ const BaseDialogStub = defineComponent({
 const ModelWhitelistSelectorStub = defineComponent({
   name: 'ModelWhitelistSelector',
   props: {
+    platform: { type: String, default: '' },
+    accountId: { type: Number, default: undefined },
     modelMappings: { type: Array, default: () => [] },
     modelValue: {
       type: Array,
@@ -92,6 +94,14 @@ const ModelWhitelistSelectorStub = defineComponent({
         @click="$emit('update:modelValue', ['gpt-5.2-2025-12-11'])"
       >
         rewrite
+      </button>
+      <button
+        v-if="platform === 'workbuddy'"
+        type="button"
+        data-testid="sync-workbuddy-models"
+        @click="$emit('update:modelValue', ['hy4flash-free', 'hy-rd2'])"
+      >
+        sync
       </button>
       <span data-testid="model-whitelist-value">
         {{ Array.isArray(modelValue) ? modelValue.join(',') : '' }}
@@ -2356,6 +2366,67 @@ describe('EditAccountModal ollama_cloud regressions', () => {
       monthly_credit_usd: 60,
       account_scheduling_threshold: null
     })
+    wrapper.unmount()
+  })
+})
+
+
+describe('EditAccountModal WorkBuddy model management', () => {
+  const workBuddyAccount = (type: 'oauth' | 'apikey' = 'oauth') => ({
+    ...buildAccount(),
+    id: 6328,
+    platform: 'workbuddy',
+    type,
+    credentials: {
+      site: 'cn',
+      base_url: 'https://copilot.tencent.com',
+      model_mapping: { 'hy4flash-free': 'hy4flash-free' }
+    },
+    credentials_status: { has_api_key: type === 'apikey', has_access_token: type === 'oauth' },
+    group_ids: [22]
+  })
+
+  it.each(['oauth', 'apikey'] as const)('shows the model controls for %s without losing the saved list', (type) => {
+    const account = workBuddyAccount(type)
+    const wrapper = mountModal(account)
+    expect(wrapper.findAll('[data-testid="workbuddy-model-settings"]')).toHaveLength(1)
+    const selector = wrapper.getComponent(ModelWhitelistSelectorStub)
+    expect(selector.props('platform')).toBe('workbuddy')
+    expect(selector.props('accountId')).toBe(account.id)
+    expect(selector.props('modelValue')).toEqual(['hy4flash-free'])
+    expect(wrapper.find('[data-testid="sync-workbuddy-models"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(['oauth', 'apikey'] as const)('saves the synchronized %s model selection and retains account bindings', async (type) => {
+    const account = workBuddyAccount(type)
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="sync-workbuddy-models"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    const [id, payload] = updateAccountMock.mock.calls[0]
+    expect(id).toBe(account.id)
+    expect(payload.credentials.model_mapping).toEqual({ 'hy4flash-free': 'hy4flash-free', 'hy-rd2': 'hy-rd2' })
+    expect(payload.credentials.site).toBe('cn')
+    expect(payload.group_ids).toEqual([22])
+    expect(payload.credentials).not.toHaveProperty('access_token')
+    expect(payload.credentials).not.toHaveProperty('refresh_token')
+    wrapper.unmount()
+  })
+
+  it('preserves existing OAuth model aliases when the dialog is saved without changes', async () => {
+    const account = workBuddyAccount()
+    account.credentials.model_mapping = { 'workbuddy-fast': 'hy4flash-free' } as any
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    expect(wrapper.getComponent(ModelWhitelistSelectorStub).props('modelMappings')).toEqual([{ from: 'workbuddy-fast', to: 'hy4flash-free' }])
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0][1].credentials.model_mapping).toEqual(account.credentials.model_mapping)
     wrapper.unmount()
   })
 })

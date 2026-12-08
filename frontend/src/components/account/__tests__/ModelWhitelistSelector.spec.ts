@@ -114,7 +114,7 @@ describe('ModelWhitelistSelector', () => {
     resetPlatformCatalog()
   })
 
-  it.each(['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline'])(
+  it.each(['anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'kimi', 'zhipu', 'deepseek', 'minimax', 'opencode_go', 'command_code', 'cline', 'workbuddy'])(
     'supports upstream sync for %s saved accounts and creation previews',
     (platform) => {
       const wrappers = [
@@ -627,5 +627,21 @@ describe('ModelWhitelistSelector', () => {
     expect(showError).not.toHaveBeenCalled()
     expect(showSuccess).not.toHaveBeenCalled()
     expect(showWarning).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('ModelWhitelistSelector WorkBuddy sync', () => {
+  it('fetches the saved WorkBuddy account models using its account ID', async () => {
+    syncUpstreamModels.mockReset().mockResolvedValue({ models: ['hy4flash-free', 'hy-rd2'], discovery_source: 'upstream' })
+    syncUpstreamModelsPreview.mockReset()
+    const wrapper = mountSelector({ platform: 'workbuddy', accountId: 6328, modelValue: ['hy4flash-free'] })
+    await syncButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(syncUpstreamModels).toHaveBeenCalledTimes(1)
+    expect(syncUpstreamModels).toHaveBeenCalledWith(6328)
+    expect(syncUpstreamModelsPreview).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([['hy4flash-free', 'hy-rd2']])
+    wrapper.unmount()
   })
 })
