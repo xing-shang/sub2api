@@ -59,11 +59,20 @@
           />
         </div>
         <input
+          v-if="form.platform !== 'workbuddy'"
           v-model="form.name"
           type="text"
           :required="!isGrokSSOInputMethod"
           class="input"
           :placeholder="t('admin.accounts.enterAccountName')"
+          data-tour="account-form-name"
+        />
+        <input
+          v-else
+          v-model="form.name"
+          type="text"
+          class="input"
+          placeholder="留空由登录账号自动生成"
           data-tour="account-form-name"
         />
         <p v-if="form.type === 'apikey' && upstreamGroupSyncEnabled" class="input-hint">
@@ -280,7 +289,7 @@
           <button
             type="button"
             data-testid="platform-button-workbuddy"
-            @click="form.platform = 'workbuddy'"
+            @click="selectWorkBuddyPlatform()"
             :class="[
               'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
               form.platform === 'workbuddy'
@@ -306,9 +315,26 @@
         </div>
       </div>
 
-      <WorkBuddyAccountPanel v-if="form.platform === 'workbuddy'" @created="handleWorkBuddyCreated" />
-
       <!-- Account Type Selection (Anthropic) -->
+      <div v-if="showWorkBuddyGeneralFields" class="space-y-4">
+        <div>
+          <label class="input-label">账号名称（可选）</label>
+          <input v-model="form.name" class="input" placeholder="留空由登录账号自动生成" />
+        </div>
+        <div>
+          <label class="input-label">备注</label>
+          <textarea v-model="form.notes" rows="2" class="input" placeholder="可选"></textarea>
+        </div>
+      </div>
+
+      <GroupSelector
+        v-if="showWorkBuddyGeneralFields"
+        v-model="form.group_ids"
+        :groups="groups"
+        :platform="form.platform"
+        :mixed-scheduling="false"
+      />
+
       <div v-if="form.platform === 'anthropic'">
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
         <div class="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4" data-tour="account-form-type">
@@ -1664,7 +1690,7 @@
       </div>
 
       <!-- API Key input (only for apikey type, excluding Antigravity which has its own fields) -->
-      <div v-if="form.type === 'apikey' && form.platform !== 'antigravity'" class="space-y-4">
+      <div v-if="form.type === 'apikey' && form.platform !== 'antigravity' && form.platform !== 'workbuddy'" class="space-y-4">
         <div v-if="!isMultiProtocolPlatform || apiProtocol !== 'adaptive'">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
@@ -2792,7 +2818,7 @@
       </div>
 
       <!-- Temp Unschedulable Rules -->
-      <div class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4">
+      <div v-if="form.platform !== 'workbuddy'" class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4">
         <div class="mb-3 flex items-center justify-between">
           <div>
             <label class="input-label mb-0">{{ t('admin.accounts.tempUnschedulable.title') }}</label>
@@ -3392,7 +3418,7 @@
       <div>
         <div class="mb-1 flex items-center gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
-          <ProxyAdBanner />
+          <ProxyAdBanner v-if="form.platform !== 'workbuddy'" />
         </div>
         <ProxySelector v-model="form.proxy_id" :proxies="proxies" />
       </div>
@@ -3403,7 +3429,7 @@
         :type="form.type"
       />
 
-      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div v-if="form.platform !== 'workbuddy'" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
           <input v-model.number="form.concurrency" type="number" min="1" class="input"
@@ -3910,7 +3936,7 @@
         </div>
       </div>
 
-      <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+      <div v-if="form.platform !== 'workbuddy'" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <!-- Mixed Scheduling (only for antigravity accounts) -->
         <div v-if="form.platform === 'antigravity'" class="flex items-center gap-2">
           <label class="flex cursor-pointer items-center gap-2">
@@ -4006,8 +4032,21 @@
 
     </div>
 
+    <WorkBuddyAccountPanel
+      v-if="form.platform === 'workbuddy' && step === 1"
+      :name="form.name"
+      :notes="form.notes"
+      :proxy-id="form.proxy_id"
+      :group-ids="form.group_ids"
+      :concurrency="form.concurrency"
+      :priority="form.priority"
+      :rate-multiplier="form.rate_multiplier"
+      :expires-at="form.expires_at"
+      @created="handleWorkBuddyCreated"
+    />
+
     <template #footer>
-      <div v-if="step === 1" class="flex justify-end gap-3">
+      <div v-if="step === 1 && form.platform !== 'workbuddy'" class="flex justify-end gap-3">
         <button @click="handleClose" type="button" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
@@ -5326,6 +5365,9 @@ const form = reactive({
 })
 
 // Helper to check if current type needs OAuth flow
+const isWorkBuddyPlatform = computed(() => form.platform === 'workbuddy')
+const showWorkBuddyGeneralFields = computed(() => isWorkBuddyPlatform.value)
+
 const isOAuthFlow = computed(() => {
   if (form.platform === 'workbuddy') return false
   // Antigravity upstream 类型不需要 OAuth 流程
@@ -5909,6 +5951,13 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
 }
 
 // Methods
+const selectWorkBuddyPlatform = () => {
+  form.platform = 'workbuddy'
+  form.type = 'oauth'
+  form.name = ''
+  form.concurrency = 1
+}
+
 const handleWorkBuddyCreated = () => {
   emit('created')
   handleClose()

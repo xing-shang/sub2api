@@ -43,11 +43,33 @@ type WorkBuddyAuthService struct {
 }
 
 type workBuddyAuthSession struct {
-	ID        string
-	Site      WorkBuddyAuthSite
-	State     string
-	AuthURL   string
-	CreatedAt time.Time
+	ID         string
+	Site       WorkBuddyAuthSite
+	State      string
+	AuthURL    string
+	Account    *CreateAccountInput
+	CreatedAt  time.Time
+	completed  *WorkBuddyAuthSessionView
+	completing bool
+}
+
+type WorkBuddyAccountInput struct {
+	Name           string         `json:"name"`
+	Notes          string         `json:"notes"`
+	Platform       string         `json:"platform"`
+	Type           string         `json:"type"`
+	Credentials    map[string]any `json:"credentials"`
+	ProxyID        *int64         `json:"proxy_id"`
+	Concurrency    int            `json:"concurrency"`
+	Priority       int            `json:"priority"`
+	RateMultiplier float64        `json:"rate_multiplier"`
+	GroupIDs       []int64        `json:"group_ids"`
+	ExpiresAt      *int64         `json:"expires_at"`
+}
+
+type WorkBuddySignInRequest struct {
+	Site    string                 `json:"site" binding:"required"`
+	Account *WorkBuddyAccountInput `json:"account"`
 }
 
 type WorkBuddyAuthSessionView struct {
@@ -64,10 +86,18 @@ func NewWorkBuddyAuthService(accounts AdminService) *WorkBuddyAuthService {
 	return &WorkBuddyAuthService{accounts: accounts, client: &http.Client{Timeout: 20 * time.Second}, now: time.Now, sessions: make(map[string]*workBuddyAuthSession)}
 }
 
-func (s *WorkBuddyAuthService) Start(ctx context.Context, siteID string) (*WorkBuddyAuthSessionView, error) {
+func (s *WorkBuddyAuthService) Start(ctx context.Context, siteID string, account *CreateAccountInput) (*WorkBuddyAuthSessionView, error) {
 	site, ok := workBuddyAuthSites[strings.ToLower(strings.TrimSpace(siteID))]
 	if !ok {
 		return nil, errors.New("site must be cn or ai")
+	}
+	if account != nil {
+		if account.Platform != "" && account.Platform != PlatformWorkBuddy {
+			return nil, errors.New("account platform must be workbuddy")
+		}
+		if account.Type != "" && account.Type != AccountTypeOAuth && account.Type != AccountTypeAPIKey {
+			return nil, errors.New("account type must be oauth")
+		}
 	}
 	var envelope struct {
 		Code json.Number `json:"code"`
@@ -91,7 +121,7 @@ func (s *WorkBuddyAuthService) Start(ctx context.Context, siteID string) (*WorkB
 	query.Set("version", site.App)
 	query.Set("loginSessionId", randomWorkBuddyID())
 	authURL.RawQuery = query.Encode()
-	session := &workBuddyAuthSession{ID: randomWorkBuddyID(), Site: site, State: envelope.Data.State, AuthURL: authURL.String(), CreatedAt: s.now()}
+	session := &workBuddyAuthSession{ID: randomWorkBuddyID(), Site: site, State: envelope.Data.State, AuthURL: authURL.String(), Account: account, CreatedAt: s.now()}
 	s.mu.Lock()
 	for id, existing := range s.sessions {
 		if s.now().Sub(existing.CreatedAt) > 10*time.Minute {
@@ -106,6 +136,11 @@ func (s *WorkBuddyAuthService) Start(ctx context.Context, siteID string) (*WorkB
 func (s *WorkBuddyAuthService) Status(ctx context.Context, id string) (*WorkBuddyAuthSessionView, error) {
 	s.mu.Lock()
 	session := s.sessions[id]
+	if session != nil && session.completed != nil {
+		completed := *session.completed
+		s.mu.Unlock()
+		return &completed, nil
+	}
 	s.mu.Unlock()
 	if session == nil {
 		return nil, errors.New("WorkBuddy sign-in session not found")
@@ -115,21 +150,32 @@ func (s *WorkBuddyAuthService) Status(ctx context.Context, id string) (*WorkBudd
 		view.Status = "expired"
 		return view, nil
 	}
+	s.mu.Lock()
+	if session.completing {
+		s.mu.Unlock()
+		view.Message = "WorkBuddy account creation is already in progress"
+		return view, nil
+	}
+	session.completing = true
+	s.mu.Unlock()
 	var token struct {
 		Code json.Number    `json:"code"`
 		Msg  string         `json:"msg"`
 		Data map[string]any `json:"data"`
 	}
 	if err := s.call(ctx, session.Site, http.MethodGet, "/v2/plugin/auth/token?state="+url.QueryEscape(session.State), nil, nil, &token); err != nil {
+		s.resetWorkBuddyCompletion(session)
 		view.Message = err.Error()
 		return view, nil
 	}
 	if len(token.Data) == 0 {
+		s.resetWorkBuddyCompletion(session)
 		return view, nil
 	}
 	access := workBuddyString(token.Data["accessToken"], token.Data["access_token"])
 	refresh := workBuddyString(token.Data["refreshToken"], token.Data["refresh_token"])
 	if access == "" {
+		s.resetWorkBuddyCompletion(session)
 		return nil, errors.New("WorkBuddy returned no access token")
 	}
 	headers := make(http.Header)
@@ -146,6 +192,7 @@ func (s *WorkBuddyAuthService) Status(ctx context.Context, id string) (*WorkBudd
 		Data map[string]any `json:"data"`
 	}
 	if err := s.call(ctx, session.Site, http.MethodGet, "/v2/plugin/login/account?state="+url.QueryEscape(session.State), headers, nil, &who); err != nil {
+		s.resetWorkBuddyCompletion(session)
 		return nil, err
 	}
 	uid := workBuddyString(who.Data["uid"])
@@ -171,17 +218,41 @@ func (s *WorkBuddyAuthService) Status(ctx context.Context, id string) (*WorkBudd
 			credentials[item.key] = value
 		}
 	}
-	account, err := s.accounts.CreateAccount(ctx, &CreateAccountInput{Name: name, Platform: PlatformWorkBuddy, Type: AccountTypeOAuth, Credentials: credentials, Concurrency: 1})
+	input := &CreateAccountInput{Name: name, Platform: PlatformWorkBuddy, Type: AccountTypeOAuth, Credentials: credentials, Concurrency: 1, Priority: 1}
+	if session.Account != nil {
+		if session.Account.Platform != "" && session.Account.Platform != PlatformWorkBuddy {
+			return nil, errors.New("account platform must be workbuddy")
+		}
+		if session.Account.Type != "" && session.Account.Type != AccountTypeOAuth && session.Account.Type != AccountTypeAPIKey {
+			return nil, errors.New("account type must be oauth")
+		}
+		input = session.Account
+		input.Name = name
+		input.Platform = PlatformWorkBuddy
+		input.Type = AccountTypeOAuth
+		input.Credentials = credentials
+	}
+	if input.Concurrency <= 0 {
+		input.Concurrency = 1
+	}
+	account, err := s.accounts.CreateAccount(ctx, input)
 	if err != nil {
+		s.resetWorkBuddyCompletion(session)
 		return nil, err
 	}
 	s.mu.Lock()
-	delete(s.sessions, id)
-	s.mu.Unlock()
 	view.Status = "complete"
 	view.AccountID = account.ID
 	view.Message = "WorkBuddy account created"
+	session.completed = view
+	s.mu.Unlock()
 	return view, nil
+}
+
+func (s *WorkBuddyAuthService) resetWorkBuddyCompletion(session *workBuddyAuthSession) {
+	s.mu.Lock()
+	session.completing = false
+	s.mu.Unlock()
 }
 
 func (s *WorkBuddyAuthService) call(ctx context.Context, site WorkBuddyAuthSite, method, path string, headers http.Header, body any, target any) error {

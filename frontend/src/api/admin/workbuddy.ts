@@ -1,4 +1,5 @@
 import { apiClient } from '../client'
+import type { CreateAccountRequest } from '@/types'
 
 export interface WorkBuddySignInSession {
   id: string
@@ -10,8 +11,8 @@ export interface WorkBuddySignInSession {
   expires_at: string
 }
 
-export async function startSignIn(site: 'cn' | 'ai'): Promise<WorkBuddySignInSession> {
-  const { data } = await apiClient.post<WorkBuddySignInSession>('/admin/workbuddy/signin', { site })
+export async function startSignIn(site: 'cn' | 'ai', account?: CreateAccountRequest): Promise<WorkBuddySignInSession> {
+  const { data } = await apiClient.post<WorkBuddySignInSession>('/admin/workbuddy/signin', { site, account })
   return data
 }
 

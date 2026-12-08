@@ -68,7 +68,12 @@ func TestWorkBuddyAuthStartAndComplete(t *testing.T) {
 	workBuddyAuthSites["test"] = site
 	accounts := &workBuddyAdminServiceMock{}
 	auth := NewWorkBuddyAuthService(accounts)
-	session, err := auth.Start(context.Background(), "test")
+	notes := "primary group"
+	session, err := auth.Start(context.Background(), "test", &CreateAccountInput{
+		Name: "user supplied name", Notes: &notes, Platform: PlatformWorkBuddy,
+		ProxyID:  func() *int64 { value := int64(9); return &value }(),
+		GroupIDs: []int64{12, 18}, Concurrency: 4, Priority: 3,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,14 +90,29 @@ func TestWorkBuddyAuthStartAndComplete(t *testing.T) {
 	if accounts.input == nil || accounts.input.Platform != PlatformWorkBuddy || accounts.input.Credentials["access_token"] != "access" {
 		t.Fatalf("input=%#v", accounts.input)
 	}
+	if accounts.input.Name != "Test User" || accounts.input.Notes == nil || *accounts.input.Notes != notes || accounts.input.Concurrency != 4 || accounts.input.Priority != 3 {
+		t.Fatalf("account form was not retained: %#v", accounts.input)
+	}
+	if len(accounts.input.GroupIDs) != 2 || accounts.input.GroupIDs[1] != 18 || accounts.input.ProxyID == nil || *accounts.input.ProxyID != 9 {
+		t.Fatalf("group or proxy was not retained: %#v", accounts.input)
+	}
+	repeated, err := auth.Status(context.Background(), session.ID)
+	if err != nil || repeated.Status != "complete" || repeated.AccountID != 7 || accounts.calls != 1 {
+		t.Fatalf("repeated poll created another account: result=%#v calls=%d err=%v", repeated, accounts.calls, err)
+	}
+	if _, err := auth.Start(context.Background(), "test", &CreateAccountInput{Platform: "openai"}); err == nil {
+		t.Fatal("non-WorkBuddy account platform was accepted")
+	}
 }
 
 type workBuddyAdminServiceMock struct {
 	AdminService
 	input *CreateAccountInput
+	calls int
 }
 
 func (s *workBuddyAdminServiceMock) CreateAccount(_ context.Context, input *CreateAccountInput) (*Account, error) {
+	s.calls++
 	s.input = input
 	return &Account{ID: 7, Platform: input.Platform, Type: input.Type}, nil
 }
