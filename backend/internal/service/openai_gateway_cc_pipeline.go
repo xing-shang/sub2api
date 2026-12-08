@@ -189,6 +189,19 @@ func (s *OpenAIGatewayService) openAIChatCompletionsTargetURL(account *Account) 
 // resolveCCFallbackTarget 解析两条 CC 回退路径共用的账号凭证与上游端点
 // （回退路径仅面向 APIKey 账号，凭证恒为 openai api_key）。
 func (s *OpenAIGatewayService) resolveCCFallbackTarget(account *Account) (apiKey string, targetURL string, err error) {
+	if account != nil && account.Platform == PlatformWorkBuddy {
+		key := "access_token"
+		if account.Type == AccountTypeAPIKey {
+			key = "api_key"
+		} else if account.Type != AccountTypeOAuth {
+			return "", "", fmt.Errorf("unsupported WorkBuddy account type: %s", account.Type)
+		}
+		token := strings.TrimSpace(account.GetCredential(key))
+		if token == "" {
+			return "", "", fmt.Errorf("account %d missing WorkBuddy %s", account.ID, key)
+		}
+		return token, workBuddyBaseURL(account) + "/v2/chat/completions", nil
+	}
 	apiKey = strings.TrimSpace(account.GetOpenAIProtocolAPIKey())
 	if apiKey == "" {
 		return "", "", fmt.Errorf("account %d missing api_key", account.ID)
@@ -239,6 +252,9 @@ func (s *OpenAIGatewayService) sendCCUpstreamRequest(
 	// OpenAIForwardResult（例如 503/传输失败）时使用。每次发送都覆盖，
 	// 避免 Gin context 在账号 failover 尝试之间残留旧端点。
 	SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")
+	if account.Platform == PlatformWorkBuddy {
+		SetActualOpenAIUpstreamEndpoint(c, "/v2/chat/completions")
+	}
 	upstreamReq = upstreamReq.WithContext(WithHTTPUpstreamProfile(upstreamReq.Context(), HTTPUpstreamProfileOpenAI))
 	upstreamReq.Header.Set("Content-Type", "application/json")
 	upstreamReq.Header.Set("Authorization", "Bearer "+bearerToken)
@@ -441,4 +457,3 @@ func writeOpenAIResponsesFallbackError(c *gin.Context, statusCode int, errType, 
 		},
 	})
 }
-

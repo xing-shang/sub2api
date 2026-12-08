@@ -281,7 +281,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 
 func (s *OpenAIGatewayService) rawChatCompletionsURL(account *Account) (string, error) {
 	if account != nil && account.Platform == PlatformWorkBuddy {
-		return strings.TrimRight(strings.TrimSpace(account.GetCredential("base_url")), "/") + "/v2/chat/completions", nil
+		return workBuddyBaseURL(account) + "/v2/chat/completions", nil
 	}
 	if account.Platform == PlatformGrok {
 		targetURL, err := buildGrokChatCompletionsURL(account, s.cfg, s.settingService)
@@ -594,4 +594,3 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 func buildOpenAIChatCompletionsURL(base string) string {
 	return buildOpenAIEndpointURL(base, "/v1/chat/completions")
 }
-

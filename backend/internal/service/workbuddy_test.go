@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,7 +67,9 @@ func TestWorkBuddyAuthStartAndComplete(t *testing.T) {
 	site := workBuddyAuthSites[WorkBuddySiteCN]
 	site.Endpoint = server.URL
 	workBuddyAuthSites["test"] = site
-	accounts := &workBuddyAdminServiceMock{}
+	defer delete(workBuddyAuthSites, "test")
+	address := server.Listener.Addr().(*net.TCPAddr)
+	accounts := &workBuddyAdminServiceMock{proxy: &Proxy{ID: 9, Protocol: "http", Host: "127.0.0.1", Port: address.Port, Status: StatusActive}}
 	auth := NewWorkBuddyAuthService(accounts)
 	notes := "primary group"
 	session, err := auth.Start(context.Background(), "test", &CreateAccountInput{
@@ -90,7 +93,7 @@ func TestWorkBuddyAuthStartAndComplete(t *testing.T) {
 	if accounts.input == nil || accounts.input.Platform != PlatformWorkBuddy || accounts.input.Credentials["access_token"] != "access" {
 		t.Fatalf("input=%#v", accounts.input)
 	}
-	if accounts.input.Name != "Test User" || accounts.input.Notes == nil || *accounts.input.Notes != notes || accounts.input.Concurrency != 4 || accounts.input.Priority != 3 {
+	if accounts.input.Name != "user supplied name" || accounts.input.Notes == nil || *accounts.input.Notes != notes || accounts.input.Concurrency != 4 || accounts.input.Priority != 3 {
 		t.Fatalf("account form was not retained: %#v", accounts.input)
 	}
 	if len(accounts.input.GroupIDs) != 2 || accounts.input.GroupIDs[1] != 18 || accounts.input.ProxyID == nil || *accounts.input.ProxyID != 9 {
@@ -109,6 +112,11 @@ type workBuddyAdminServiceMock struct {
 	AdminService
 	input *CreateAccountInput
 	calls int
+	proxy *Proxy
+}
+
+func (s *workBuddyAdminServiceMock) GetProxy(_ context.Context, _ int64) (*Proxy, error) {
+	return s.proxy, nil
 }
 
 func (s *workBuddyAdminServiceMock) CreateAccount(_ context.Context, input *CreateAccountInput) (*Account, error) {

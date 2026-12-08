@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -45,7 +46,7 @@ func workBuddyAccountInput(input *service.WorkBuddyAccountInput) *service.Create
 	return &service.CreateAccountInput{
 		Name: input.Name, Notes: &notes, Platform: service.PlatformWorkBuddy, Type: service.AccountTypeOAuth,
 		ProxyID: input.ProxyID, Concurrency: input.Concurrency, Priority: input.Priority,
-		RateMultiplier: &input.RateMultiplier, GroupIDs: input.GroupIDs, ExpiresAt: input.ExpiresAt,
+		RateMultiplier: input.RateMultiplier, GroupIDs: input.GroupIDs, ExpiresAt: input.ExpiresAt,
 	}
 }
 
@@ -56,6 +57,10 @@ func (h *WorkBuddyHandler) Status(c *gin.Context) {
 		return
 	}
 	result, err := h.auth.Status(c.Request.Context(), id)
+	if errors.Is(err, service.ErrWorkBuddySignInNotFound) {
+		response.NotFound(c, "WorkBuddy sign-in session not found")
+		return
+	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

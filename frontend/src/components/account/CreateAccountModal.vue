@@ -315,25 +315,15 @@
         </div>
       </div>
 
-      <!-- Account Type Selection (Anthropic) -->
-      <div v-if="showWorkBuddyGeneralFields" class="space-y-4">
-        <div>
-          <label class="input-label">账号名称（可选）</label>
-          <input v-model="form.name" class="input" placeholder="留空由登录账号自动生成" />
-        </div>
-        <div>
-          <label class="input-label">备注</label>
-          <textarea v-model="form.notes" rows="2" class="input" placeholder="可选"></textarea>
-        </div>
-      </div>
-
       <GroupSelector
-        v-if="showWorkBuddyGeneralFields"
+        v-if="form.platform === 'workbuddy'"
         v-model="form.group_ids"
         :groups="groups"
         :platform="form.platform"
         :mixed-scheduling="false"
       />
+
+      <!-- Account Type Selection (Anthropic) -->
 
       <div v-if="form.platform === 'anthropic'">
         <label class="input-label">{{ t('admin.accounts.accountType') }}</label>
@@ -3429,13 +3419,13 @@
         :type="form.type"
       />
 
-      <div v-if="form.platform !== 'workbuddy'" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div>
           <label class="input-label">{{ t('admin.accounts.concurrency') }}</label>
           <input v-model.number="form.concurrency" type="number" min="1" class="input"
             @input="form.concurrency = Math.max(1, form.concurrency || 1)" />
         </div>
-        <div>
+        <div v-if="form.platform !== 'workbuddy'">
           <label class="input-label">{{ t('admin.accounts.loadFactor') }}</label>
           <input v-model.number="form.load_factor" type="number" min="1"
             class="input" :placeholder="String(form.concurrency || 1)"
@@ -4046,7 +4036,12 @@
     />
 
     <template #footer>
-      <div v-if="step === 1 && form.platform !== 'workbuddy'" class="flex justify-end gap-3">
+      <div v-if="form.platform === 'workbuddy'" class="flex justify-end gap-3">
+        <button @click="handleClose" type="button" class="btn btn-secondary">
+          {{ t('common.cancel') }}
+        </button>
+      </div>
+      <div v-else-if="step === 1" class="flex justify-end gap-3">
         <button @click="handleClose" type="button" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
@@ -5365,9 +5360,6 @@ const form = reactive({
 })
 
 // Helper to check if current type needs OAuth flow
-const isWorkBuddyPlatform = computed(() => form.platform === 'workbuddy')
-const showWorkBuddyGeneralFields = computed(() => isWorkBuddyPlatform.value)
-
 const isOAuthFlow = computed(() => {
   if (form.platform === 'workbuddy') return false
   // Antigravity upstream 类型不需要 OAuth 流程
@@ -5958,7 +5950,15 @@ const selectWorkBuddyPlatform = () => {
   form.concurrency = 1
 }
 
-const handleWorkBuddyCreated = () => {
+const handleWorkBuddyCreated = async (accountId: number) => {
+  appStore.showSuccess(t('admin.accounts.accountCreated'))
+  if (accountId > 0) {
+    try {
+      await adminAPI.accounts.syncUpstreamModels(accountId)
+    } catch {
+      appStore.showWarning(t('admin.accounts.syncUpstreamModelsFailed'))
+    }
+  }
   emit('created')
   handleClose()
 }

@@ -468,6 +468,7 @@ type OpenAIGatewayService struct {
 	userGroupRateResolver *userGroupRateResolver
 	httpUpstream          HTTPUpstream
 	pluginManager         *PluginManager
+	workBuddyRefreshLocks sync.Map
 	deferredService       *DeferredService
 	openAITokenProvider   *OpenAITokenProvider
 	grokTokenProvider     *GrokTokenProvider
@@ -1249,6 +1250,19 @@ func (s *OpenAIGatewayService) GetAccessToken(ctx context.Context, account *Acco
 			return "", "", err
 		}
 		account = credAccount
+	}
+	if account.Platform == PlatformWorkBuddy {
+		key := "access_token"
+		if account.Type == AccountTypeAPIKey {
+			key = "api_key"
+		} else if account.Type != AccountTypeOAuth {
+			return "", "", fmt.Errorf("unsupported WorkBuddy account type: %s", account.Type)
+		}
+		token := strings.TrimSpace(account.GetCredential(key))
+		if token == "" {
+			return "", "", fmt.Errorf("WorkBuddy %s not found in credentials", key)
+		}
+		return token, account.Type, nil
 	}
 	switch account.Type {
 	case AccountTypeOAuth:

@@ -10,6 +10,7 @@ func TestAllPlatformsIncludesEveryConcretePlatform(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"anthropic",
 		"openai",
+		"workbuddy",
 		"gemini",
 		"antigravity",
 		"grok",

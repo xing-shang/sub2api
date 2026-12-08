@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,44 +20,36 @@ import (
 type workBuddyClient struct {
 	accounts   AccountRepository
 	httpClient *http.Client
-	locks      sync.Map
+	send       func(*http.Request) (*http.Response, error)
+	locks      *sync.Map
 	now        func() time.Time
 }
 
-func newWorkBuddyClient(accounts AccountRepository, account *Account, proxyURL string) *workBuddyClient {
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second,
-	}
+func newWorkBuddyClient(accounts AccountRepository, _ *Account, proxyURL string) *workBuddyClient {
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, ForceAttemptHTTP2: true, MaxIdleConns: 100, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 60 * time.Second}
 	if proxyURL != "" {
 		if parsed, err := url.Parse(proxyURL); err == nil {
 			transport.Proxy = http.ProxyURL(parsed)
 		}
 	}
-	return &workBuddyClient{accounts: accounts, httpClient: &http.Client{Transport: transport}, now: time.Now}
+	return &workBuddyClient{accounts: accounts, httpClient: &http.Client{Transport: transport}, locks: &sync.Map{}, now: time.Now}
+}
+
+func (c *workBuddyClient) do(request *http.Request) (*http.Response, error) {
+	if c.send != nil {
+		return c.send(request)
+	}
+	return c.httpClient.Do(request)
 }
 
 func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, account *Account) (*http.Response, error) {
-	if account.Type == AccountTypeOAuth && workBuddyNeedsRefresh(account, c.now()) {
-		lock := c.accountLock(account.ID)
-		lock.Lock()
-		defer lock.Unlock()
-		fresh, err := c.accounts.GetByID(ctx, account.ID)
+	if request == nil || account == nil {
+		return nil, errors.New("WorkBuddy请求或账号无效")
+	}
+	if account.Type == AccountTypeOAuth {
+		fresh, err := c.freshAccount(ctx, account, "")
 		if err != nil {
 			return nil, err
-		}
-		if fresh == nil || fresh.Platform != PlatformWorkBuddy {
-			return nil, errors.New("WorkBuddy账号不存在")
-		}
-		if workBuddyNeedsRefresh(fresh, c.now()) {
-			if err := c.refresh(ctx, fresh); err != nil {
-				return nil, err
-			}
 		}
 		account = fresh
 	}
@@ -64,18 +57,32 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 	outgoing.Header = request.Header.Clone()
 	outgoing.Host = ""
 	outgoing.RequestURI = ""
-	for name := range outgoing.Header {
-		if strings.HasPrefix(strings.ToLower(name), "x-sub2api-workbuddy-") {
-			delete(outgoing.Header, name)
+	for key := range outgoing.Header {
+		if strings.HasPrefix(strings.ToLower(key), "x-sub2api-workbuddy-") {
+			delete(outgoing.Header, key)
 		}
 	}
-	workBuddySign(outgoing.Header, account, request.Method == http.MethodPost)
+	var toolNames map[string]string
+	clientStream := true
+	clientModel := ""
 	if request.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(request.Body, 64<<20))
+		if request.Body == nil {
+			return nil, errors.New("WorkBuddy聊天请求正文不能为空")
+		}
+		body, err := io.ReadAll(request.Body)
+		request.Body.Close()
 		if err != nil {
 			return nil, err
 		}
-		body, err = prepareWorkBuddyChatRequest(body)
+		var input struct {
+			Stream bool   `json:"stream"`
+			Model  string `json:"model"`
+		}
+		if json.Unmarshal(body, &input) == nil {
+			clientStream = input.Stream
+			clientModel = input.Model
+		}
+		body, toolNames, err = prepareWorkBuddyChatRequestWithNames(body)
 		if err != nil {
 			return nil, err
 		}
@@ -83,106 +90,184 @@ func (c *workBuddyClient) RoundTrip(ctx context.Context, request *http.Request, 
 		if err != nil {
 			return nil, err
 		}
-		outgoing.Body = io.NopCloser(bytes.NewReader(compressed))
+		outgoing.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(compressed)), nil }
+		outgoing.Body, _ = outgoing.GetBody()
 		outgoing.ContentLength = int64(len(compressed))
 		outgoing.Header.Set("Content-Type", "application/json")
 		outgoing.Header.Set("Content-Encoding", "gzip")
+		outgoing.Header.Del("Content-Length")
 	}
-	return c.httpClient.Do(outgoing)
+	workBuddySign(outgoing.Header, account, request.Method == http.MethodPost)
+	response, err := c.do(outgoing)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode == http.StatusUnauthorized && account.Type == AccountTypeOAuth && account.GetCredential("refresh_token") != "" {
+		io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		response.Body.Close()
+		fresh, err := c.freshAccount(ctx, account, account.GetCredential("access_token"))
+		if err != nil {
+			return nil, err
+		}
+		retry := outgoing.Clone(ctx)
+		retry.Header = outgoing.Header.Clone()
+		if outgoing.GetBody != nil {
+			retry.Body, err = outgoing.GetBody()
+			if err != nil {
+				return nil, err
+			}
+		}
+		workBuddySign(retry.Header, fresh, request.Method == http.MethodPost)
+		response, err = c.do(retry)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(toolNames) > 0 && response.StatusCode >= 200 && response.StatusCode < 300 && response.Body != nil {
+		response.Body = newWorkBuddyToolResponseBody(response.Body, toolNames)
+		response.ContentLength = -1
+		response.Header.Del("Content-Length")
+	}
+	if request.Method == http.MethodPost && !clientStream && response.StatusCode >= 200 && response.StatusCode < 300 {
+		body, err := bufferWorkBuddyChatCompletion(response.Body, clientModel)
+		response.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		response.Body = io.NopCloser(bytes.NewReader(body))
+		response.ContentLength = int64(len(body))
+		response.Header.Set("Content-Type", "application/json")
+		response.Header.Del("Content-Length")
+	}
+	return response, nil
 }
 
-func (c *workBuddyClient) accountLock(id int64) *sync.Mutex {
-	lock, _ := c.locks.LoadOrStore(id, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+// Keep one refresh lane per account on the gateway, not one per HTTP request.
+// Waiting is cancellable; the lane is released before streaming begins.
+func acquireWorkBuddyAccountLane(ctx context.Context, locks *sync.Map, id int64) (func(), error) {
+	value, _ := locks.LoadOrStore(id, make(chan struct{}, 1))
+	lane := value.(chan struct{})
+	select {
+	case lane <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return func() { <-lane }, nil
+}
+
+func (c *workBuddyClient) freshAccount(ctx context.Context, account *Account, rejectedToken string) (*Account, error) {
+	release, err := acquireWorkBuddyAccountLane(ctx, c.locks, account.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	fresh, err := c.accounts.GetByID(ctx, account.ID)
+	if err != nil {
+		return nil, err
+	}
+	if fresh == nil || fresh.Platform != PlatformWorkBuddy || fresh.Type != AccountTypeOAuth {
+		return nil, errors.New("WorkBuddy账号不存在或类型已变更")
+	}
+	force := rejectedToken != "" && fresh.GetCredential("access_token") == rejectedToken
+	if workBuddyNeedsRefresh(fresh, c.now()) || force {
+		if until := workBuddyCredentialInt64(fresh, "refresh_expires_at"); until > 0 && c.now().UnixMilli() >= until {
+			return nil, errors.New("WorkBuddy刷新令牌已过期，请重新登录")
+		}
+		if err := c.refresh(ctx, fresh); err != nil {
+			return nil, err
+		}
+		fresh, err = c.accounts.GetByID(ctx, account.ID)
+		if err != nil {
+			return nil, err
+		}
+		if fresh == nil {
+			return nil, errors.New("WorkBuddy刷新后的账号不可用")
+		}
+	}
+	if strings.TrimSpace(fresh.GetCredential("access_token")) == "" {
+		return nil, errors.New("WorkBuddy账号没有访问令牌，请重新登录")
+	}
+	return fresh, nil
 }
 
 func (c *workBuddyClient) refresh(ctx context.Context, account *Account) error {
-	refreshToken := account.GetCredential("refresh_token")
-	if refreshToken == "" {
+	token := account.GetCredential("refresh_token")
+	if token == "" {
 		return errors.New("WorkBuddy账号没有刷新令牌，请重新登录")
 	}
-	endpoint := workBuddyBaseURL(account)
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v2/plugin/auth/token/refresh", bytes.NewReader([]byte("{}")))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, workBuddyBaseURL(account)+"/v2/plugin/auth/token/refresh", strings.NewReader("{}"))
 	if err != nil {
 		return err
 	}
+	workBuddySign(request.Header, account, false)
+	request.Header.Del("Authorization")
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Refresh-Token", refreshToken)
-	request.Header.Set("User-Agent", workBuddyUserAgent(account))
-	response, err := c.httpClient.Do(request)
+	request.Header.Set("X-Refresh-Token", token)
+	request.Header.Set("X-Auth-Refresh-Source", "plugin")
+	response, err := c.do(request)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+	body, err := io.ReadAll(io.LimitReader(response.Body, (4<<20)+1))
 	if err != nil {
 		return err
 	}
+	if len(body) > 4<<20 {
+		return errors.New("WorkBuddy令牌刷新响应过大")
+	}
 	var envelope struct {
 		Code json.Number    `json:"code"`
-		Msg  string         `json:"msg"`
 		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
-		return fmt.Errorf("WorkBuddy令牌刷新响应不是JSON: %w", err)
+		return errors.New("WorkBuddy令牌刷新响应不是JSON")
 	}
-	code, _ := envelope.Code.Int64()
-	if response.StatusCode < 200 || response.StatusCode >= 300 || code != 0 {
-		return fmt.Errorf("WorkBuddy令牌刷新失败（HTTP %d）：%s", response.StatusCode, workBuddyErrorMessage(body))
+	code, err := envelope.Code.Int64()
+	if err != nil || response.StatusCode < 200 || response.StatusCode >= 300 || code != 0 {
+		return fmt.Errorf("WorkBuddy令牌刷新失败（HTTP %d，code %s）", response.StatusCode, envelope.Code)
 	}
-	credentials := workBuddyCredentialSnapshot{
-		AccessToken:      workBuddyString(envelope.Data["accessToken"], envelope.Data["access_token"]),
-		RefreshToken:     workBuddyString(envelope.Data["refreshToken"], envelope.Data["refresh_token"]),
-		UID:              workBuddyString(envelope.Data["uid"]),
-		Domain:           workBuddyString(envelope.Data["domain"]),
-		EnterpriseID:     workBuddyString(envelope.Data["enterpriseId"], envelope.Data["enterprise_id"]),
-		TokenType:        workBuddyString(envelope.Data["tokenType"], envelope.Data["token_type"]),
-		ExpiresAt:        workBuddyInt64(envelope.Data["expiresAt"], envelope.Data["expires_at"]),
-		RefreshExpiresAt: workBuddyInt64(envelope.Data["refreshExpiresAt"], envelope.Data["refresh_expires_at"]),
-	}
-	if credentials.ExpiresAt == 0 {
-		if seconds := workBuddyInt64(envelope.Data["expiresIn"], envelope.Data["expires_in"]); seconds > 0 {
-			credentials.ExpiresAt = c.now().Add(time.Duration(seconds) * time.Second).UnixMilli()
-		}
-	}
-	if credentials.RefreshExpiresAt == 0 {
-		if seconds := workBuddyInt64(envelope.Data["refreshExpiresIn"], envelope.Data["refresh_expires_in"]); seconds > 0 {
-			credentials.RefreshExpiresAt = c.now().Add(time.Duration(seconds) * time.Second).UnixMilli()
-		}
-	}
-	if credentials.AccessToken == "" {
+	credentials := workBuddyTokenCredentials(envelope.Data, c.now())
+	if credentials["access_token"] == "" {
 		return errors.New("WorkBuddy未返回新的访问令牌")
 	}
 	serialized, err := json.Marshal(credentials)
 	if err != nil {
 		return err
 	}
-	return s_persistWorkBuddyCredentials(ctx, c.accounts, account.ID, serialized)
-}
-
-// s_persistWorkBuddyCredentials is kept separate to make the repository update
-// and account invariants explicit in the built-in integration.
-func s_persistWorkBuddyCredentials(ctx context.Context, accounts AccountRepository, id int64, raw []byte) error {
-	return (&OpenAIGatewayService{accountRepo: accounts}).PersistWorkBuddyCredentials(ctx, id, raw)
+	return (&OpenAIGatewayService{accountRepo: c.accounts}).PersistWorkBuddyCredentials(ctx, account.ID, serialized)
 }
 
 func workBuddyNeedsRefresh(account *Account, now time.Time) bool {
-	if account == nil || account.Type != AccountTypeOAuth || account.GetCredential("refresh_token") == "" || account.GetCredential("access_token") == "" {
+	if account == nil || account.Type != AccountTypeOAuth || account.GetCredential("refresh_token") == "" {
 		return false
 	}
-	expiresAt := workBuddyCredentialInt64(account, "expires_at")
-	return expiresAt > 0 && now.Add(time.Minute).UnixMilli() >= expiresAt
+	expiry := workBuddyCredentialInt64(account, "expires_at")
+	return expiry > 0 && now.Add(time.Minute).UnixMilli() >= expiry
+}
+
+var workBuddyCloudHostedDomain = regexp.MustCompile(`^(?:[a-z0-9-]+\.sso\.copilot\.tencent\.com|[a-z0-9-]+\.copilot\.qq\.com|[a-z0-9-]+\.sso\.codebuddy\.cn)$`)
+
+func workBuddyEndpoint(base, domain, accountType string) string {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if accountType == AccountTypeOAuth && domain != "tencent.sso.copilot.tencent.com" && domain != "tencent.sso.codebuddy.cn" && workBuddyCloudHostedDomain.MatchString(domain) {
+		return "https://" + domain
+	}
+	return strings.TrimRight(base, "/")
 }
 
 func workBuddyBaseURL(account *Account) string {
-	baseURL := strings.TrimRight(strings.TrimSpace(account.GetCredential("base_url")), "/")
-	if baseURL != "" {
-		return baseURL
+	base := strings.TrimRight(strings.TrimSpace(account.GetCredential("base_url")), "/")
+	if base != "" && base != "https://copilot.tencent.com" && base != "https://www.workbuddy.ai" {
+		return base
 	}
-	if account.GetCredential("site") == WorkBuddySiteAI {
-		return "https://www.workbuddy.ai"
+	if base == "" {
+		base = "https://copilot.tencent.com"
+		if account.GetCredential("site") == WorkBuddySiteAI {
+			base = "https://www.workbuddy.ai"
+		}
 	}
-	return "https://copilot.tencent.com"
+	return workBuddyEndpoint(base, account.GetCredential("domain"), account.Type)
 }
 
 func workBuddyUserAgent(account *Account) string {
@@ -193,6 +278,9 @@ func workBuddyUserAgent(account *Account) string {
 }
 
 func workBuddySign(headers http.Header, account *Account, chat bool) {
+	for _, key := range []string{"Authorization", "X-API-Key", "X-User-Id", "X-Domain", "X-Enterprise-Id", "X-Tenant-Id", "X-No-Authorization"} {
+		headers.Del(key)
+	}
 	accessToken := account.GetCredential("access_token")
 	uid := account.GetCredential("uid")
 	if account.Type == AccountTypeAPIKey {
@@ -208,7 +296,13 @@ func workBuddySign(headers http.Header, account *Account, chat bool) {
 	}
 	headers.Set("Authorization", "Bearer "+accessToken)
 	headers.Set("X-User-Id", uid)
-	if domain := account.GetCredential("domain"); domain != "" && account.Type != AccountTypeAPIKey {
+	if account.Type != AccountTypeAPIKey {
+		domain := strings.TrimSpace(account.GetCredential("domain"))
+		if domain == "" {
+			if endpoint, err := url.Parse(workBuddyBaseURL(account)); err == nil {
+				domain = endpoint.Host
+			}
+		}
 		headers.Set("X-Domain", domain)
 	}
 	if enterpriseID := account.GetCredential("enterprise_id"); enterpriseID != "" {

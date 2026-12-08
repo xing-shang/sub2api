@@ -150,6 +150,7 @@ function mountModal(groups: any[] = []) {
     global: {
       stubs: {
         BaseDialog: BaseDialogStub,
+        WorkBuddyAccountPanel: true,
         OAuthAuthorizationFlow: OAuthAuthorizationFlowStub,
         ConfirmDialog: true,
         Select: true,
@@ -824,7 +825,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     const labels = (testid: string) =>
       wrapper.get(`[data-testid="${testid}"]`).findAll('button').map(button => button.text().trim())
     expect(labels('platform-row-cn')).toEqual(['Kimi', 'Zhipu GLM', 'DeepSeek', 'MiniMax'])
-    expect(labels('platform-row-aggregators')).toEqual(['OpenCode', 'Command Code', 'Cline', 'Ollama'])
+    expect(labels('platform-row-aggregators')).toEqual(['OpenCode', 'Command Code', 'Cline', 'WorkBuddy', 'Ollama'])
     // Ollama Cloud 有专属表单（双额度模式），不得再由平台清单生成一个通用按钮。
     expect(wrapper.find('[data-testid="platform-button-ollama_cloud"]').exists()).toBe(false)
   })
@@ -1368,5 +1369,51 @@ describe('CreateAccountModal Ollama Cloud protocol and quota mode', () => {
     })
     expect('monthly_credit_usd' in credentials).toBe(false)
     expect('api_base_urls' in credentials).toBe(false)
+  })
+})
+
+
+describe('CreateAccountModal WorkBuddy', () => {
+  beforeEach(() => {
+    createAccountMock.mockReset()
+    syncUpstreamModelsMock.mockReset().mockResolvedValue({ models: ['glm-review'], metadata: {} })
+    showWarningMock.mockReset()
+  })
+
+  it('has one set of account fields and keeps WorkBuddy login outside the generic form', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="platform-button-workbuddy"]').trigger('click')
+    expect(wrapper.findAll('form#create-account-form input[data-tour="account-form-name"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="select-pricing-groups"]')).toHaveLength(1)
+    expect(wrapper.find('form work-buddy-account-panel-stub').exists()).toBe(false)
+    expect(wrapper.find('work-buddy-account-panel-stub').exists()).toBe(true)
+    expect(wrapper.find('[data-tour="account-form-submit"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').filter(button => button.text() === 'common.cancel')).toHaveLength(1)
+    await wrapper.get('#create-account-form').trigger('submit')
+    expect(createAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('syncs the new WorkBuddy account before notifying the account list', async () => {
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="platform-button-workbuddy"]').trigger('click')
+    wrapper.findComponent({ name: 'WorkBuddyAccountPanel' }).vm.$emit('created', 23)
+    await flushPromises()
+    expect(syncUpstreamModelsMock).toHaveBeenCalledWith(23)
+    expect(wrapper.emitted('created')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('keeps a saved account when optional model sync fails', async () => {
+    syncUpstreamModelsMock.mockRejectedValueOnce(new Error('catalog unavailable'))
+    const wrapper = mountModal()
+    await wrapper.get('[data-testid="platform-button-workbuddy"]').trigger('click')
+    wrapper.findComponent({ name: 'WorkBuddyAccountPanel' }).vm.$emit('created', 23)
+    await flushPromises()
+    expect(showWarningMock).toHaveBeenCalledWith('admin.accounts.syncUpstreamModelsFailed')
+    expect(wrapper.emitted('created')).toHaveLength(1)
+    expect(createAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

@@ -2,17 +2,11 @@ package service
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
-)
-
-const (
-	workBuddyCredentialHeader = "X-Sub2API-WorkBuddy-Credentials"
 )
 
 type workBuddyCredentialSnapshot struct {
@@ -50,33 +44,8 @@ func workBuddyCredentialInt64(account *Account, key string) int64 {
 	return parsedInt
 }
 
-// workBuddyIdentityHeaders supplies the complete credential snapshot to the
-// host transport integration. Client-supplied headers are never trusted.
-func workBuddyIdentityHeaders(account *Account, token string) http.Header {
-	headers := make(http.Header)
-	credentials := workBuddyCredentialSnapshot{
-		AccessToken:      token,
-		RefreshToken:     workBuddyCredentialString(account, "refresh_token"),
-		APIKey:           workBuddyCredentialString(account, "api_key"),
-		UID:              workBuddyCredentialString(account, "uid"),
-		Domain:           workBuddyCredentialString(account, "domain"),
-		EnterpriseID:     workBuddyCredentialString(account, "enterprise_id"),
-		ExpiresAt:        workBuddyCredentialInt64(account, "expires_at"),
-		RefreshExpiresAt: workBuddyCredentialInt64(account, "refresh_expires_at"),
-		TokenType:        workBuddyCredentialString(account, "token_type"),
-	}
-	data, err := json.Marshal(credentials)
-	if err == nil {
-		headers.Set(workBuddyCredentialHeader, base64.RawStdEncoding.EncodeToString(data))
-	}
-	headers.Set("X-Sub2API-WorkBuddy-Site", workBuddyCredentialString(account, "site"))
-	headers.Set("X-Sub2API-WorkBuddy-Base-Url", workBuddyCredentialString(account, "base_url"))
-	return headers
-}
-
-// PersistWorkBuddyCredentials is called only through the scoped host service's
-// reserved KV namespace. It updates the original account rather than keeping a
-// separate credential store.
+// PersistWorkBuddyCredentials saves the built-in refresh result on the
+// original account while preserving unrelated credentials.
 func (s *OpenAIGatewayService) PersistWorkBuddyCredentials(ctx context.Context, accountID int64, raw []byte) error {
 	if s == nil || s.accountRepo == nil || accountID <= 0 {
 		return fmt.Errorf("WorkBuddy account repository is unavailable")

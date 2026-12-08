@@ -35,6 +35,7 @@ func TestOllamaCloudPlatform_SchedulerSnapshotPlatforms(t *testing.T) {
 	require.ElementsMatch(t, domain.ConcretePlatformIDs(), platforms)
 	require.Contains(t, platforms[:], PlatformOllamaCloud)
 	require.Contains(t, platforms[:], PlatformTypeSafe)
+	require.Contains(t, platforms[:], PlatformWorkBuddy)
 
 	seen := make(map[string]struct{}, len(platforms))
 	for _, platform := range platforms {
@@ -47,7 +48,7 @@ func TestOllamaCloudPlatform_SchedulerSnapshotPlatforms(t *testing.T) {
 	// 桶数必须与平台数组长度一致：每平台 single+forced，anthropic/gemini 各多一个 mixed。
 	const groupID int64 = 7701
 	require.Equal(t, len(platforms)*2+2, schedulerCanonicalBucketCount())
-	require.Equal(t, 30, schedulerCanonicalBucketCount()) // 14 个具体平台
+	require.Equal(t, 32, schedulerCanonicalBucketCount()) // 15个具体平台
 
 	buckets := schedulerCanonicalBuckets(groupID)
 	require.Len(t, buckets, schedulerCanonicalBucketCount())

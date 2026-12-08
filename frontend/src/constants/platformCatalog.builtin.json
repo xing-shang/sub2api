@@ -15,6 +15,12 @@
       "litellm_provider": "openai"
     },
     {
+      "id": "workbuddy",
+      "display_name": "WorkBuddy",
+      "gateway": "openai",
+      "cn_provider": false
+    },
+    {
       "id": "gemini",
       "display_name": "Gemini",
       "gateway": "gemini",
@@ -313,6 +319,7 @@
     "anthropic",
     "gemini",
     "openai",
+    "workbuddy",
     "antigravity",
     "grok",
     "kimi",

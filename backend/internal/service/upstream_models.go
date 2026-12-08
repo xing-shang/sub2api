@@ -260,6 +260,11 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 	} else if saveErr := s.saveGrokCatalogObservation(ctx, account, grokObservation); saveErr != nil {
 		return nil, newUpstreamModelSyncInternalError("Failed to save upstream model catalog", saveErr)
 	}
+	if account != nil && account.Platform == PlatformWorkBuddy && liveListAvailable {
+		if err := s.persistWorkBuddyDiscoveredModels(ctx, account, models); err != nil {
+			return nil, newUpstreamModelSyncInternalError("Failed to save WorkBuddy models", err)
+		}
+	}
 	catalog := &UpstreamModelCatalog{Models: models, Metadata: make(map[string]UpstreamModelMetadata)}
 	if account != nil && account.IsGrok() {
 		if grokObservation != nil && grokObservation.Attempt.Status == grokCatalogStatusConfiguredFallback {
@@ -272,9 +277,12 @@ func (s *AccountTestService) SyncUpstreamModelCatalog(ctx context.Context, accou
 			catalog.DiscoverySource = "upstream"
 		}
 	}
+	if account != nil && account.Platform == PlatformWorkBuddy && len(body) > 0 {
+		catalog.Metadata = extractWorkBuddyModelMetadata(body, models)
+	}
 	if len(body) > 0 {
 		_, directMetadata, parseErr := extractUpstreamModelCatalog(body, account != nil && account.IsGrok())
-		if parseErr == nil {
+		if parseErr == nil && (account == nil || account.Platform != PlatformWorkBuddy) {
 			catalog.Metadata = directMetadata
 		}
 	}
@@ -1856,4 +1864,3 @@ func dedupeAndSortModelIDs(models []string) []string {
 	sort.Strings(result)
 	return result
 }
-

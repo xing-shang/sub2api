@@ -11,13 +11,13 @@ export interface WorkBuddySignInSession {
   expires_at: string
 }
 
-export async function startSignIn(site: 'cn' | 'ai', account?: CreateAccountRequest): Promise<WorkBuddySignInSession> {
-  const { data } = await apiClient.post<WorkBuddySignInSession>('/admin/workbuddy/signin', { site, account })
+export async function startSignIn(site: 'cn' | 'ai', account?: CreateAccountRequest, options?: { signal?: AbortSignal }): Promise<WorkBuddySignInSession> {
+  const { data } = await apiClient.post<WorkBuddySignInSession>('/admin/workbuddy/signin', { site, account }, options)
   return data
 }
 
-export async function signInStatus(id: string): Promise<WorkBuddySignInSession> {
-  const { data } = await apiClient.get<WorkBuddySignInSession>(`/admin/workbuddy/signin/${encodeURIComponent(id)}`)
+export async function signInStatus(id: string, options?: { signal?: AbortSignal }): Promise<WorkBuddySignInSession> {
+  const { data } = await apiClient.get<WorkBuddySignInSession>(`/admin/workbuddy/signin/${encodeURIComponent(id)}`, options)
   return data
 }
 
