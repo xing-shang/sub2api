@@ -206,7 +206,7 @@ func TestWorkBuddyToolHistoryMatchesRenamedDefinitions(t *testing.T) {
 	var value map[string]any
 	json.Unmarshal(body, &value)
 	name := value["tools"].([]any)[0].(map[string]any)["function"].(map[string]any)["name"]
-	history := value["messages"].([]any)[0].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)["function"].(map[string]any)["name"]
+	history := value["messages"].([]any)[1].(map[string]any)["tool_calls"].([]any)[0].(map[string]any)["function"].(map[string]any)["name"]
 	if name != history {
 		t.Fatalf("tool definitions and history no longer match: %v != %v", name, history)
 	}

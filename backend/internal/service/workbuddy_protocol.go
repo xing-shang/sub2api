@@ -74,13 +74,12 @@ func prepareWorkBuddyChatRequestWithNames(body []byte) ([]byte, map[string]strin
 		}
 	}
 	if messages, ok := request["messages"].([]any); ok {
+		messages = compatibleWorkBuddyChatMessages(messages)
+		request["messages"] = messages
 		for _, item := range messages {
 			message, _ := item.(map[string]any)
 			if message == nil {
 				continue
-			}
-			if message["role"] == "developer" {
-				message["role"] = "system"
 			}
 			calls, _ := message["tool_calls"].([]any)
 			for _, item := range calls {
