@@ -116,5 +116,104 @@ func compatibleWorkBuddyChatMessages(messages []any) []any {
 	if firstRole != "system" {
 		out = append([]any{map[string]any{"role": "system", "content": "You are a helpful assistant."}}, out...)
 	}
-	return out
+	return splitWorkBuddyMemory(out)
+}
+
+// Codex injects its Memory section into the leading developer prompt, where
+// the Responses bridge merges it with the skills list into one system
+// message. WorkBuddy's filter refused new Codex sessions in that shape with
+// finish_reason content_filter and no output, while the same words with the
+// Memory section as a message of its own were answered (measured 2026-12-09,
+// copilot.tencent.com). The section is moved byte for byte: nothing in it is
+// dropped or reworded, and a prompt without the whole section stays as it is.
+const (
+	workBuddyMemoryStart       = "## Memory\n\nYou have access to a memory folder with guidance from prior runs."
+	workBuddyMemoryEnd         = "========= MEMORY_SUMMARY ENDS ========="
+	workBuddyEnvironmentMarker = "<environment_context>"
+)
+
+// splitWorkBuddyMemoryText returns text without Codex's Memory section and
+// the section itself. The section must begin a prompt part and carry the
+// memory summary's end marker; it ends where the next tagged part begins.
+func splitWorkBuddyMemoryText(text string) (rest, memory string, ok bool) {
+	start := strings.Index(text, workBuddyMemoryStart)
+	if start < 0 || (start > 0 && !strings.HasSuffix(text[:start], "\n\n")) {
+		return text, "", false
+	}
+	marker := strings.Index(text[start:], workBuddyMemoryEnd)
+	if marker < 0 {
+		return text, "", false
+	}
+	after := start + marker + len(workBuddyMemoryEnd)
+	end := len(text)
+	if next := strings.Index(text[after:], "\n\n<"); next >= 0 {
+		end = after + next
+	}
+	before, tail := text[:start], text[end:]
+	if start > 0 {
+		before = text[:start-2]
+	} else {
+		tail = strings.TrimPrefix(tail, "\n\n")
+	}
+	rest = before + tail
+	if strings.TrimSpace(rest) == "" {
+		return text, "", false
+	}
+	return rest, text[start:end], true
+}
+
+// splitWorkBuddyMemory moves the Memory section out of the leading system
+// messages into a user message of its own, after the environment message
+// Codex sends first, or right after the system prompt when there is none.
+func splitWorkBuddyMemory(messages []any) []any {
+	leading := 0
+	for leading < len(messages) {
+		message, ok := messages[leading].(map[string]any)
+		if !ok || message["role"] != "system" {
+			break
+		}
+		leading++
+	}
+	for index := 0; index < leading; index++ {
+		message := messages[index].(map[string]any)
+		text, ok := message["content"].(string)
+		if !ok {
+			continue
+		}
+		rest, memory, ok := splitWorkBuddyMemoryText(text)
+		if !ok {
+			continue
+		}
+		message["content"] = rest
+		at := leading
+		if at < len(messages) {
+			if next, ok := messages[at].(map[string]any); ok && next["role"] == "user" &&
+				strings.Contains(workBuddyMessageText(next["content"]), workBuddyEnvironmentMarker) {
+				at++
+			}
+		}
+		out := make([]any, 0, len(messages)+1)
+		out = append(out, messages[:at]...)
+		out = append(out, map[string]any{"role": "user", "content": memory})
+		return append(out, messages[at:]...)
+	}
+	return messages
+}
+
+func workBuddyMessageText(content any) string {
+	switch value := content.(type) {
+	case string:
+		return value
+	case []any:
+		var texts []string
+		for _, item := range value {
+			if part, ok := item.(map[string]any); ok {
+				if text, ok := part["text"].(string); ok {
+					texts = append(texts, text)
+				}
+			}
+		}
+		return strings.Join(texts, "\n")
+	}
+	return ""
 }
