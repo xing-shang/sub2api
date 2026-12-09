@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/Wei-Shaw/sub2api/internal/requestlog"
 	"time"
 
 	coderws "github.com/coder/websocket"
@@ -97,6 +98,9 @@ func readOpenAIWSClientMessageWithTimeoutStart(
 	for {
 		select {
 		case result := <-readDone:
+			if result.err == nil {
+				requestlog.ObserveWebSocket(controlCtx, "input", result.messageType, result.payload)
+			}
 			return result.messageType, result.payload, result.err
 		case <-timeoutStart:
 			startTimeout()

@@ -479,6 +479,7 @@ func setOpsSelectedAccount(c *gin.Context, accountID int64, platform ...string) 
 		if len(platform) > 0 {
 			p := strings.TrimSpace(platform[0])
 			if p != "" {
+				c.Set(requestContentPlatformKey, p)
 				ctx = context.WithValue(ctx, ctxkey.Platform, p)
 			}
 		}

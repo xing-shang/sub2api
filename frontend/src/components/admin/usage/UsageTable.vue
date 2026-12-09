@@ -272,6 +272,14 @@
           <span class="text-sm text-gray-600 dark:text-gray-400">{{ formatDateTime(value) }}</span>
         </template>
 
+        <template #cell-request_content="{ row }">
+          <RouterLink
+            v-if="row.request_id"
+            :to="{ path: '/admin/request-content', query: { request_id: row.request_id, api_key_id: String(row.api_key_id) } }"
+            class="text-xs text-primary-600 hover:underline dark:text-primary-400"
+          >{{ t('requestContent.detail') }}</RouterLink>
+          <span v-else class="text-gray-400">-</span>
+        </template>
         <template #cell-request_id="{ row }">
           <div v-if="row.request_id" class="flex max-w-[160px] items-center gap-1.5">
             <span class="truncate font-mono text-xs text-gray-500 dark:text-gray-400" :title="row.request_id">

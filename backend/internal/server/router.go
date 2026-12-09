@@ -69,6 +69,7 @@ func SetupRouter(
 		return nil
 	}))
 	r.Use(middleware2.ServerTiming(cfg.Server.EnableServerTiming))
+	r.Use(handler.RequestContentMiddleware(handlers.RequestRecorder))
 
 	// Serve embedded frontend with settings injection if available
 	if web.HasEmbeddedFrontend() {

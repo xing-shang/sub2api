@@ -32,6 +32,14 @@ func RegisterAdminRoutes(
 	admin.Use(middleware.AdminComplianceGuard(settingService))
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
+	if h.RequestContent != nil {
+		content := admin.Group("/request-content")
+		content.GET("/health", h.RequestContent.Health)
+		content.PUT("/settings", h.RequestContent.Update)
+		content.GET("", h.RequestContent.List)
+		content.GET("/:id", h.RequestContent.Detail)
+		content.GET("/:id/body/:direction", h.RequestContent.Body)
+	}
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
@@ -915,4 +923,3 @@ func channelMonitorModeV2Guard(settingService *service.SettingService) gin.Handl
 		c.Next()
 	}
 }
-

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/Wei-Shaw/sub2api/internal/requestlog"
 	"log/slog"
 	"strings"
 	"time"
@@ -221,6 +222,12 @@ func postUsageBilling(ctx context.Context, p *postUsageBillingParams, deps *bill
 }
 
 func resolveUsageBillingRequestID(ctx context.Context, upstreamRequestID string) string {
+	id := resolveUsageBillingRequestIDWithoutRecording(ctx, upstreamRequestID)
+	requestlog.LinkBilling(ctx, id)
+	return id
+}
+
+func resolveUsageBillingRequestIDWithoutRecording(ctx context.Context, upstreamRequestID string) string {
 	// Forced durable money-event IDs must win over client/local context IDs so
 	// standalone web_search / async video cannot collapse under a reused client id.
 	if requestID := strings.TrimSpace(upstreamRequestID); requestID != "" {
